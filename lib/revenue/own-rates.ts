@@ -79,21 +79,33 @@ export function ratesForDays(rates: RawRate[], start: string, days = RATE_DAYS, 
   return result;
 }
 
-type CategoryNames = { id: string; names: Array<string | null | undefined> };
+type CategoryNames = { id: string; names: Array<string | null | undefined>; rooms?: number };
+
+// File codes ROAR / ROARE / ROARER are the same suite (rates.json uses ROARE, the category is often "ROARER").
+function nameMatchesCode(code: string, text: string) {
+  const key = code.toUpperCase();
+  if (key === "EZ") return text.startsWith("EINZELZIMMER") || /(^|[^A-Z])EZ([^A-Z]|$)/.test(text);
+  if (key === "ROAR" || key === "ROARE" || key === "ROARER") {
+    return text.includes("ROARER") || text.includes("ROARE") || /(^|[^A-Z])ROAR([^A-Z]|$)/.test(text);
+  }
+  return text.includes(key);
+}
 
 // Match a code from the file (EZ, MERL, JOHAN...) to the hotel's room category by its name:
-// JOHAN -> Deluxe DZ "JOHANNIS", EZ -> Einzelzimmer. A code that matches none or several is left out.
+// JOHAN -> Deluxe DZ "JOHANNIS", EZ -> Einzelzimmer. A code that matches none is left out.
+// If several names match, only categories that have rooms count (an empty duplicate must not block the import).
 export function matchCategories(codes: string[], categories: CategoryNames[]) {
   const matched = new Map<string, string>();
   const unmatched: string[] = [];
   for (const code of codes) {
-    const key = code.toUpperCase();
-    const hits = categories.filter((category) => category.names.some((name) => {
+    let hits = categories.filter((category) => category.names.some((name) => {
       const text = (name ?? "").trim().toUpperCase();
-      if (!text) return false;
-      if (key === "EZ") return text.startsWith("EINZELZIMMER") || /(^|[^A-Z])EZ([^A-Z]|$)/.test(text);
-      return text.includes(key);
+      return text ? nameMatchesCode(code, text) : false;
     }));
+    if (hits.length > 1) {
+      const withRooms = hits.filter((category) => (category.rooms ?? 0) > 0);
+      if (withRooms.length) hits = withRooms;
+    }
     if (hits.length === 1) matched.set(code, hits[0].id);
     else unmatched.push(code);
   }
@@ -142,8 +154,14 @@ export async function importOwnRates(
     where: { hotelTenantId, isActive: true },
     select: { id: true, nameEn: true, nameDe: true, nameIt: true },
   });
+  const roomCounts = await prisma.room.groupBy({ by: ["categoryId"], where: { hotelTenantId, isActive: true, archivedAt: null }, _count: { _all: true } });
+  const rooms = new Map(roomCounts.flatMap((row) => (row.categoryId ? [[row.categoryId, row._count._all] as const] : [])));
   const codes = [...new Set(rates.filter((rate) => rate.plan === RATE_PLAN).map((rate) => rate.code))];
-  const { matched, unmatched } = matchCategories(codes, categories.map((category) => ({ id: category.id, names: [category.nameEn, category.nameDe, category.nameIt] })));
+  const { matched, unmatched } = matchCategories(codes, categories.map((category) => ({
+    id: category.id,
+    names: [category.nameEn, category.nameDe, category.nameIt],
+    rooms: rooms.get(category.id) ?? 0,
+  })));
 
   const fetchedAt = options.now ?? new Date();
   const data = days.flatMap((day) => {

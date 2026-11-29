@@ -47,3 +47,19 @@ test("a code that matches two categories is skipped", () => {
   assert.equal(matched.size, 0);
   assert.deepEqual(unmatched, ["WALL"]);
 });
+
+test("ROAR, ROARE and ROARER are the same suite", () => {
+  const categories = [{ id: "d", names: ['Suite "ROARER" mit traumhaftem Seeblick'] }];
+  assert.equal(matchCategories(["ROARE"], categories).matched.get("ROARE"), "d");
+  assert.equal(matchCategories(["ROAR"], categories).matched.get("ROAR"), "d");
+  assert.equal(matchCategories(["ROARER"], categories).matched.get("ROARER"), "d");
+});
+
+test("an empty duplicate category does not block ROARE when only one has rooms", () => {
+  const { matched, unmatched } = matchCategories(["ROARE"], [
+    { id: "real", names: ['Suite "ROARER"'], rooms: 1 },
+    { id: "empty", names: ['Suite "ROAR" (alt)'], rooms: 0 },
+  ]);
+  assert.equal(matched.get("ROARE"), "real");
+  assert.deepEqual(unmatched, []);
+});
