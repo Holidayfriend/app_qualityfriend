@@ -132,7 +132,7 @@ function asSevenDay(value: unknown): SevenDayWarning[] {
 type StaffPayload = {
   currentUserId?: string;
   departments?: ScheduleDepartment[];
-  employees?: { id: string; name: string; departmentId: string | null; departmentIds?: string[]; departmentName: string }[];
+  employees?: { id: string; name: string; departmentId: string | null; departmentIds?: string[]; departmentName: string; contractDays?: number | null; contractHours?: number | null }[];
 };
 
 const ScheduleContext = createContext<Store | null>(null);
@@ -294,6 +294,8 @@ export function ScheduleProvider({ children }: { children: ReactNode }) {
           departmentId: row.departmentId ?? "",
           departmentIds: row.departmentIds?.length ? row.departmentIds : row.departmentId ? [row.departmentId] : [],
           departmentName: row.departmentName,
+          contractDays: typeof row.contractDays === "number" ? row.contractDays : null,
+          contractHours: typeof row.contractHours === "number" ? row.contractHours : null,
           shifts: [...EMPTY_SHIFTS.map((cell) => ({ ...cell }))],
         })));
       } else {

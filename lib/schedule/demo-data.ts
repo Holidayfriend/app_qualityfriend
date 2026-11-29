@@ -21,7 +21,7 @@ export type ShiftCell = {
   draft: boolean;
   ai?: boolean;
 };
-export type Employee = { key: string; name: string; departmentId: string; departmentIds: string[]; departmentName: string; shifts: ShiftCell[] };
+export type Employee = { key: string; name: string; departmentId: string; departmentIds: string[]; departmentName: string; shifts: ShiftCell[]; contractDays?: number | null; contractHours?: number | null };
 export const EMPTY_CELL: ShiftCell = { kind: "empty", start: "", end: "", breakMins: 0, splitStart: "", splitEnd: "", splitBreakMins: 0, note: "", templateId: "", leaveCategory: "", leaveDuration: "", updatedBy: "", draft: false };
 export const EMPTY_SHIFTS: ShiftCell[] = Array.from({ length: 7 }, () => ({ ...EMPTY_CELL }));
 export type Absence = {

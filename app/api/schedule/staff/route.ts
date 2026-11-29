@@ -1,4 +1,5 @@
 import { scheduleViewer } from "../../../../lib/schedule/access";
+import { contractHoursNumber } from "../../../../lib/schedule/contract-fields";
 import { pickLocalized } from "../../../../lib/recruiting/job-fields";
 import { supportedLocales } from "../../../../lib/i18n/dictionaries";
 import { prisma } from "../../../../lib/prisma";
@@ -23,6 +24,8 @@ export async function GET(request: Request) {
         firstName: true,
         lastName: true,
         departmentId: true,
+        contractDaysPerWeek: true,
+        contractHoursPerWeek: true,
         department: { select: { nameEn: true, nameDe: true, nameIt: true, isDeleted: true } },
         departmentMemberships: {
           where: { department: { isDeleted: false, isActive: true } },
@@ -50,6 +53,8 @@ export async function GET(request: Request) {
         departmentId: memberships[0]?.departmentId ?? null,
         departmentIds: memberships.map((item) => item.departmentId),
         departmentName: memberships.map((item) => pickLocalized(item.department.nameEn, item.department.nameDe, item.department.nameIt, lang)).filter(Boolean).join("/"),
+        contractDays: row.contractDaysPerWeek,
+        contractHours: contractHoursNumber(row.contractHoursPerWeek),
       };
     }),
   }, { headers: { "Cache-Control": "no-store" } });

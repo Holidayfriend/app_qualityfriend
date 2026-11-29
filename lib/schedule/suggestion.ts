@@ -5,6 +5,7 @@ import { pickLocalized } from "../recruiting/job-fields";
 import type { ScheduleActor } from "./access";
 import { listAbsences } from "./leaves";
 import { ensureShiftTable, listShiftsInRange, listWeekShifts } from "./shifts";
+import { contractHoursNumber } from "./contract-fields";
 import { spanMinutes } from "./shift-rules";
 import { addDaysIso, mondayOfIso, parseIsoDate, weekIsoDates } from "./week";
 import { describePlan, planWeek, type PlanShift } from "./week-plan";
@@ -63,7 +64,7 @@ export async function refreshScheduleSuggestion(actor: ScheduleActor, weekStart:
       where: { hotelTenantId: actor.hotel_tenant_id, isActive: true, isDeleted: false },
       orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
       select: {
-        id: true, firstName: true, lastName: true, departmentId: true,
+        id: true, firstName: true, lastName: true, departmentId: true, contractDaysPerWeek: true, contractHoursPerWeek: true,
         department: { select: { id: true, nameEn: true, nameDe: true, nameIt: true, isDeleted: true } },
         departmentMemberships: { select: { department: { select: { id: true, nameEn: true, nameDe: true, nameIt: true, isDeleted: true } } } },
       },
@@ -115,8 +116,11 @@ export async function refreshScheduleSuggestion(actor: ScheduleActor, weekStart:
     if (!home) return [];
     const past = [...(weeksByUser.get(user.id)?.values() ?? [])];
     const reliable = past.length >= 2;
-    const weeklyDays = reliable ? medianLow(past.map((week) => week.days)) ?? 5 : 5;
-    const weeklyHours = reliable ? medianLow(past.map((week) => Math.round(week.hours * 10) / 10)) : null;
+    const storedDays = user.contractDaysPerWeek;
+    const storedHours = contractHoursNumber(user.contractHoursPerWeek);
+    const exactDays = storedDays != null;
+    const weeklyDays = exactDays ? storedDays : reliable ? medianLow(past.map((week) => week.days)) ?? 5 : 5;
+    const weeklyHours = storedHours != null ? storedHours : exactDays ? null : reliable ? medianLow(past.map((week) => Math.round(week.hours * 10) / 10)) : null;
     return [{
       id: user.id,
       name: `${user.firstName} ${user.lastName}`.trim(),
@@ -124,6 +128,7 @@ export async function refreshScheduleSuggestion(actor: ScheduleActor, weekStart:
       departmentName: pickLocalized(home.nameEn, home.nameDe || "", home.nameIt || "", language),
       weeklyDays,
       weeklyHours,
+      exactDays,
     }];
   });
 
@@ -159,7 +164,7 @@ export async function refreshScheduleSuggestion(actor: ScheduleActor, weekStart:
     return { date, arrivals, departures, stayovers, occupied };
   });
 
-  const { proposals, problems } = planWeek({
+  const { proposals, problems, shortfalls } = planWeek({
     dates,
     people,
     shifts: shifts.map(asPlanShift),
@@ -174,6 +179,6 @@ export async function refreshScheduleSuggestion(actor: ScheduleActor, weekStart:
       breakMins: template.breakMinutes,
     })),
   });
-  const text = describePlan(problems, language, proposals.length > 0);
+  const text = describePlan(problems, language, proposals.length > 0, shortfalls);
   return { title: text.title, body: text.body, proposals };
 }

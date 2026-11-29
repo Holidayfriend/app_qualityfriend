@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { contractOvertime } from "../lib/schedule/hours";
 import { departmentKind, describePlan, planWeek, staffNeeded, type DayMovement, type PlanPerson, type PlanShift } from "../lib/schedule/week-plan";
+import { parseContractDays, parseContractHours } from "../lib/schedule/contract-fields";
 
 const dates = ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29"];
 const template = [{ id: "early", name: "Früh", start: "08:00", end: "16:00", breakMins: 30 }];
@@ -96,4 +98,51 @@ test("vacation, an existing shift, a short rest and a 6-day run are not given an
   assert.equal(proposals.some((row) => row.userId === "rebecca" && row.date === "2026-11-24"), false);
   assert.equal(proposals.some((row) => row.userId === "sabine" && row.date === "2026-11-23"), false);
   assert.equal(proposals.some((row) => row.userId === "max" && row.date === "2026-11-23"), false);
+});
+
+const quiet = dates.map((date) => ({ date, arrivals: 0, departures: 0, stayovers: 0, occupied: 0 }));
+
+test("a stored contract of 5 days is filled even when the hotel is empty", () => {
+  const input = {
+    dates,
+    people: [{ ...person("sabine", "Sabine", 5), exactDays: true }],
+    shifts: [] as PlanShift[],
+    priorShifts: [] as PlanShift[],
+    absences: [],
+    movements: quiet,
+    templates: template,
+  };
+  const withoutContract = planWeek({ ...input, people: [person("sabine", "Sabine", 5)] });
+  assert.equal(withoutContract.proposals.length, 0);
+  const { proposals, shortfalls } = planWeek(input);
+  assert.equal(proposals.filter((row) => row.userId === "sabine").length, 5);
+  assert.equal(shortfalls.length, 0);
+});
+
+test("contract hours stop extra days and the gap is reported", () => {
+  const { proposals, shortfalls } = planWeek({
+    dates,
+    people: [{ ...person("sabine", "Sabine", 5), exactDays: true, weeklyHours: 8 }],
+    shifts: [],
+    priorShifts: [],
+    absences: [],
+    movements: quiet,
+    templates: template,
+  });
+  assert.equal(proposals.length, 1);
+  assert.equal(shortfalls[0]?.scheduled, 1);
+  assert.equal(shortfalls[0]?.target, 5);
+  const text = describePlan([], "de", true, shortfalls);
+  assert.match(text.body, /Sabine 1\/5/);
+});
+
+test("overtime is scheduled hours minus contract hours", () => {
+  const shift = { kind: "work" as const, start: "08:00", end: "16:00", breakMins: 30 };
+  assert.equal(contractOvertime([{ contractHours: null, shifts: [shift] }]), null);
+  assert.equal(contractOvertime([{ contractHours: 40, shifts: [shift] }, { contractHours: 10, shifts: [shift, shift] }]), 5);
+  assert.equal(parseContractDays("5"), 5);
+  assert.equal(parseContractDays(""), null);
+  assert.equal(parseContractDays("8"), "invalid");
+  assert.equal(parseContractHours("38,5"), 38.5);
+  assert.equal(parseContractHours("81"), "invalid");
 });

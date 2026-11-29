@@ -20,6 +20,20 @@ export function weekWorkHours(employees: { shifts: ShiftCell[] }[]) {
   return employees.reduce((total, emp) => total + emp.shifts.reduce((sum, shift) => sum + shiftWorkHours(shift), 0), 0);
 }
 
+/** Hours worked above each person's contract. People under contract do not reduce the total. Null when nobody has contract hours yet. */
+export function contractOvertime(employees: { contractHours?: number | null; shifts: Parameters<typeof shiftWorkHours>[0][] }[]) {
+  let tracked = false;
+  let extra = 0;
+  for (const employee of employees) {
+    const contract = employee.contractHours;
+    if (contract == null || !Number.isFinite(contract)) continue;
+    tracked = true;
+    const worked = employee.shifts.reduce((sum, shift) => sum + shiftWorkHours(shift), 0);
+    extra += Math.max(0, worked - contract);
+  }
+  return tracked ? extra : null;
+}
+
 /** Hours for the one department a person belongs to first, so a multi-department person is counted once. */
 export function hoursForHomeDepartment(employees: { departmentId: string; departmentIds: string[]; shifts: Parameters<typeof shiftWorkHours>[0][] }[]) {
   const totals = new Map<string, number>();

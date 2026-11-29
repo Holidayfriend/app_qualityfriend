@@ -1004,6 +1004,8 @@ model User {
   hotelRole                                      HotelRole                                 @relation(fields: [hotelTenantId, role], references: [hotelTenantId, key], onDelete: Restrict, onUpdate: Cascade)
   departmentId                                   String?                                   @map("department_id") @db.Uuid
   teamId                                         String?                                   @map("team_id") @db.Uuid
+  contractDaysPerWeek                            Int?                                      @map("contract_days_per_week")
+  contractHoursPerWeek                           Decimal?                                  @map("contract_hours_per_week") @db.Decimal(5, 2)
   isActive                                       Boolean                                   @default(true) @map("is_active")
   isDeleted                                      Boolean                                   @default(false) @map("is_deleted")
   deletedAt                                      DateTime?                                 @map("deleted_at") @db.Timestamptz(3)

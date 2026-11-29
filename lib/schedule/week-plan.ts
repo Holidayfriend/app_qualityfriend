@@ -19,7 +19,11 @@ export type PlanPerson = {
   departmentName: string;
   weeklyDays: number;
   weeklyHours: number | null;
+  /** When set, weeklyDays is the contract target and the plan keeps assigning until it is reached. */
+  exactDays?: boolean;
 };
+
+export type ContractShortfall = { name: string; scheduled: number; target: number };
 
 export type PlanShift = {
   userId: string;
@@ -188,7 +192,14 @@ export function planWeek(input: {
       kind: departmentKind(person.departmentName),
       people: [],
     };
-    group.people.push({ ...person, weeklyDays: Math.min(MAX_RUN, Math.max(1, Math.round(person.weeklyDays) || 5)) });
+    const exactDays = person.exactDays === true;
+    group.people.push({
+      ...person,
+      exactDays,
+      weeklyDays: exactDays
+        ? Math.min(7, Math.max(0, Math.round(person.weeklyDays)))
+        : Math.min(MAX_RUN, Math.max(1, Math.round(person.weeklyDays) || 5)),
+    });
     groups.set(person.departmentId, group);
   }
 
@@ -285,6 +296,27 @@ export function planWeek(input: {
 
   const proposals: PlannedShift[] = [];
   const problems: PlanProblem[] = [];
+  function place(person: PlanPerson, date: string, hours: Hours, group: { id: string; name: string }) {
+    duty.set(`${person.id}|${date}`, hours);
+    const worked = workDates.get(person.id) ?? new Set<string>();
+    worked.add(date);
+    workDates.set(person.id, worked);
+    weekDays.set(person.id, (weekDays.get(person.id) ?? 0) + 1);
+    weekHours.set(person.id, (weekHours.get(person.id) ?? 0) + netHours(hours));
+    const key = `${group.id}|${date}`;
+    coverage.set(key, (coverage.get(key) ?? 0) + 1);
+    proposals.push({
+      userId: person.id,
+      name: person.name,
+      date,
+      start: hours.start,
+      end: hours.end,
+      breakMins: hours.breakMins,
+      templateId: hours.templateId,
+      departmentId: group.id,
+      department: group.name,
+    });
+  }
   const orderedGroups = [...groups.values()].sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
   const rankedDates = [...dates].sort((left, right) => {
     const load = (date: string) => orderedGroups.reduce((total, group) => total + staffNeeded(group.kind, emptyDay(date)), 0);
@@ -306,28 +338,39 @@ export function planWeek(input: {
         .sort((left, right) => (weekDays.get(left.person.id) ?? 0) - (weekDays.get(right.person.id) ?? 0) || left.person.name.localeCompare(right.person.name) || left.person.id.localeCompare(right.person.id));
       for (const candidate of candidates) {
         if (covered >= needed) break;
-        const { person, hours } = candidate;
-        duty.set(`${person.id}|${date}`, hours);
-        const worked = workDates.get(person.id) ?? new Set<string>();
-        worked.add(date);
-        workDates.set(person.id, worked);
-        weekDays.set(person.id, (weekDays.get(person.id) ?? 0) + 1);
-        weekHours.set(person.id, (weekHours.get(person.id) ?? 0) + netHours(hours));
+        place(candidate.person, date, candidate.hours, group);
         covered += 1;
-        proposals.push({
-          userId: person.id,
-          name: person.name,
-          date,
-          start: hours.start,
-          end: hours.end,
-          breakMins: hours.breakMins,
-          templateId: hours.templateId,
-          departmentId: group.id,
-          department: group.name,
-        });
       }
-      coverage.set(key, covered);
+    }
+  }
+
+  for (const group of orderedGroups) {
+    const options = templatesFor(group);
+    const people = [...group.people].sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+    for (const person of people) {
+      if (!person.exactDays) continue;
+      while ((weekDays.get(person.id) ?? 0) < person.weeklyDays) {
+        const choices = dates.flatMap((date) => {
+          const hours = fitting(person, date, options);
+          if (!hours) return [];
+          const needed = staffNeeded(group.kind, emptyDay(date));
+          const covered = coverage.get(`${group.id}|${date}`) ?? 0;
+          return [{ date, hours, gap: needed - covered }];
+        }).sort((left, right) => right.gap - left.gap || left.date.localeCompare(right.date));
+        const pick = choices[0];
+        if (!pick) break;
+        place(person, pick.date, pick.hours, group);
+      }
+    }
+  }
+
+  for (const date of dates) {
+    for (const group of orderedGroups) {
+      const needed = staffNeeded(group.kind, emptyDay(date));
+      if (needed <= 0) continue;
+      const covered = coverage.get(`${group.id}|${date}`) ?? 0;
       if (covered >= needed) continue;
+      const options = templatesFor(group);
       const blocked = group.people.flatMap((person) => {
         const reason = explain(person, date, options);
         return reason ? [{ name: person.name, reason }] : [];
@@ -336,9 +379,28 @@ export function planWeek(input: {
     }
   }
 
+  const shortfalls: ContractShortfall[] = [];
+  for (const group of orderedGroups) {
+    for (const person of group.people) {
+      if (!person.exactDays || person.weeklyDays <= 0) continue;
+      const scheduled = weekDays.get(person.id) ?? 0;
+      if (scheduled < person.weeklyDays) shortfalls.push({ name: person.name, scheduled, target: person.weeklyDays });
+    }
+  }
+  shortfalls.sort((left, right) => left.name.localeCompare(right.name));
+
   proposals.sort((left, right) => left.date.localeCompare(right.date) || left.name.localeCompare(right.name));
   problems.sort((left, right) => left.date.localeCompare(right.date) || left.department.localeCompare(right.department));
-  return { proposals, problems };
+  return { proposals, problems, shortfalls };
+}
+
+function contractGapText(shortfalls: ContractShortfall[], locale: Locale) {
+  if (!shortfalls.length) return "";
+  const list = shortfalls.slice(0, 4).map((item) => `${item.name} ${item.scheduled}/${item.target}`).join(", ");
+  const extra = shortfalls.length > 4 ? ` +${shortfalls.length - 4}` : "";
+  if (locale === "de") return `Vertragstage nicht erreicht: ${list}${extra}.`;
+  if (locale === "it") return `Giorni di contratto non raggiunti: ${list}${extra}.`;
+  return `Contract days not reached: ${list}${extra}.`;
 }
 
 function reasonText(reason: BlockReason, name: string, locale: Locale) {
@@ -350,8 +412,14 @@ function reasonText(reason: BlockReason, name: string, locale: Locale) {
   return lines[locale][reason];
 }
 
-export function describePlan(problems: PlanProblem[], locale: Locale, hasShifts: boolean) {
+export function describePlan(problems: PlanProblem[], locale: Locale, hasShifts: boolean, shortfalls: ContractShortfall[] = []) {
+  const gap = contractGapText(shortfalls, locale);
   if (!problems.length) {
+    if (gap) {
+      if (locale === "de") return { title: "Bitte prüfen", body: gap };
+      if (locale === "it") return { title: "Da controllare", body: gap };
+      return { title: "Please check", body: gap };
+    }
     if (!hasShifts) {
       if (locale === "de") return { title: "Nichts zu planen", body: "Für diese Woche gibt es keine offenen Schichten." };
       if (locale === "it") return { title: "Niente da pianificare", body: "Non ci sono turni aperti per questa settimana." };
@@ -374,8 +442,9 @@ export function describePlan(problems: PlanProblem[], locale: Locale, hasShifts:
       ? `${day}: only ${problem.scheduled} of ${problem.needed} needed staff available (${why}), please check.`
       : `${day}: only ${problem.scheduled} of ${problem.needed} needed staff available, please check.`;
   });
-  const extra = problems.length > 6 ? (locale === "de" ? ` +${problems.length - 6}` : ` +${problems.length - 6}`) : "";
-  if (locale === "de") return { title: "Bitte prüfen", body: `${sentences.join(" ")}${extra}` };
-  if (locale === "it") return { title: "Da controllare", body: `${sentences.join(" ")}${extra}` };
-  return { title: "Please check", body: `${sentences.join(" ")}${extra}` };
+  const extra = problems.length > 6 ? ` +${problems.length - 6}` : "";
+  const note = gap ? ` ${gap}` : "";
+  if (locale === "de") return { title: "Bitte prüfen", body: `${sentences.join(" ")}${extra}${note}` };
+  if (locale === "it") return { title: "Da controllare", body: `${sentences.join(" ")}${extra}${note}` };
+  return { title: "Please check", body: `${sentences.join(" ")}${extra}${note}` };
 }

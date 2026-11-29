@@ -11,13 +11,14 @@ import { getScheduleMessages, type ScheduleMessages } from "../../lib/i18n/sched
 import { EMPTY_CELL, type AbsenceStatus, type Employee, type LeaveCategory, type LeaveDuration, type ShiftCell } from "../../lib/schedule/demo-data";
 import { type AiProposal } from "./schedule-provider";
 import { addDaysIso, formatDayHeader, formatWeekRange, localTodayIso, mondayOfIso } from "../../lib/schedule/week";
-import { formatWorkHours, hoursForHomeDepartment, shiftWorkHours, weekWorkHours } from "../../lib/schedule/hours";
+import { parseContractDays, parseContractHours } from "../../lib/schedule/contract-fields";
+import { contractOvertime, formatWorkHours, hoursForHomeDepartment, shiftWorkHours, weekWorkHours } from "../../lib/schedule/hours";
 import { breakMinutesForSave, shiftWarnings } from "../../lib/schedule/shift-rules";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { useSchedule } from "./schedule-provider";
 
 type T = ScheduleMessages;
-type Tab = "plan" | "own" | "absence" | "swap" | "stats";
+type Tab = "plan" | "own" | "absence" | "swap" | "contract" | "stats";
 
 function fill(template: string, vars: Record<string, string>) {
   return Object.entries(vars).reduce((text, [key, value]) => text.replaceAll(`{${key}}`, value), template);
@@ -111,12 +112,13 @@ function Shell({ title, children, tabs }: { title: string; children?: ReactNode;
   const t = useT();
   const pathname = usePathname();
   const { isPlanner } = useSchedule();
-  const tab: Tab = pathname.startsWith("/schedule/stats") ? "stats" : pathname.startsWith("/schedule/swaps") ? "swap" : pathname.startsWith("/schedule/absences") ? "absence" : pathname.startsWith("/schedule/own") ? "own" : "plan";
+  const tab: Tab = pathname.startsWith("/schedule/stats") ? "stats" : pathname.startsWith("/schedule/contracts") ? "contract" : pathname.startsWith("/schedule/swaps") ? "swap" : pathname.startsWith("/schedule/absences") ? "absence" : pathname.startsWith("/schedule/own") ? "own" : "plan";
   const items = isPlanner ? [
     ["/schedule", t.tabPlan, "plan"] as const,
     ["/schedule/own", t.tabOwn, "own"] as const,
     ["/schedule/absences", t.tabAbsence, "absence"] as const,
     ["/schedule/swaps", t.tabSwap, "swap"] as const,
+    ["/schedule/contracts", t.tabContract, "contract"] as const,
     ["/schedule/stats", t.tabStats, "stats"] as const,
   ] : [
     ["/schedule/own", t.tabOwn, "own"] as const,
@@ -644,11 +646,134 @@ export function ScheduleAbsencesPage({ board }: { board?: "swap" }) {
   </Shell>;
 }
 
+function contractText(value: number | null | undefined) {
+  return value == null ? "" : formatWorkHours(value);
+}
+
+export function ScheduleContractsPage() {
+  const t = useT();
+  const router = useRouter();
+  const toast = useToast();
+  const { isPlanner, ready, employees, departments, setEmployees } = useSchedule();
+  const [deptFilter, setDeptFilter] = useState("all");
+  const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState<Record<string, { days: string; hours: string }>>({});
+  const visible = employees.filter((emp) => deptFilter === "all" || (deptFilter === "none" ? emp.departmentIds.length === 0 : emp.departmentIds.includes(deptFilter)));
+
+  useEffect(() => {
+    setDraft((current) => {
+      const next = { ...current };
+      const seen = new Set<string>();
+      let changed = false;
+      for (const emp of employees) {
+        seen.add(emp.key);
+        if (next[emp.key]) continue;
+        next[emp.key] = { days: emp.contractDays == null ? "" : String(emp.contractDays), hours: contractText(emp.contractHours) };
+        changed = true;
+      }
+      for (const key of Object.keys(next)) {
+        if (seen.has(key)) continue;
+        delete next[key];
+        changed = true;
+      }
+      return changed ? next : current;
+    });
+  }, [employees]);
+
+  function edit(key: string, field: "days" | "hours", value: string) {
+    setDraft((current) => ({ ...current, [key]: { days: current[key]?.days ?? "", hours: current[key]?.hours ?? "", [field]: value } }));
+  }
+
+  async function save() {
+    if (saving) return;
+    const contracts = employees.flatMap((emp) => {
+      const row = draft[emp.key] ?? { days: emp.contractDays == null ? "" : String(emp.contractDays), hours: contractText(emp.contractHours) };
+      const days = parseContractDays(row.days);
+      const hours = parseContractHours(row.hours);
+      if (days === "invalid" || hours === "invalid") return [{ invalid: true as const }];
+      return [{ userId: emp.key, days, hours }];
+    });
+    if (contracts.some((row) => "invalid" in row)) {
+      toast({ message: t.contractInvalid, tone: "error" });
+      return;
+    }
+    const payload = contracts.flatMap((row) => "userId" in row ? [row] : []);
+    setSaving(true);
+    try {
+      const response = await fetch("/api/schedule/contracts", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contracts: payload }),
+      });
+      const body = await response.json().catch(() => null) as { contracts?: { userId: string; days: number | null; hours: number | null }[] } | null;
+      if (!response.ok || !body?.contracts) {
+        toast({ message: t.contractFailed, tone: "error" });
+        return;
+      }
+      const saved = new Map(body.contracts.map((row) => [row.userId, row]));
+      setEmployees((current) => current.map((emp) => {
+        const row = saved.get(emp.key);
+        return row ? { ...emp, contractDays: row.days, contractHours: row.hours } : emp;
+      }));
+      setDraft((current) => {
+        const next = { ...current };
+        for (const row of body.contracts ?? []) next[row.userId] = { days: row.days == null ? "" : String(row.days), hours: contractText(row.hours) };
+        return next;
+      });
+      toast({ message: t.contractSaved, tone: "success" });
+    } catch {
+      toast({ message: t.contractFailed, tone: "error" });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!ready) return <Shell title={t.contractTitle} tabs><BrandLoader label={t.loading} /></Shell>;
+  if (!isPlanner) {
+    router.replace("/schedule/own");
+    return <Shell title={t.contractTitle} tabs />;
+  }
+  return <Shell title={t.contractTitle} tabs>
+    <p style={{ fontSize: 13, color: "var(--text2)", margin: "0 0 14px" }}>{t.contractHint}</p>
+    <div className="schedule-list-toolbar" style={{ display: "flex", gap: 10, marginBottom: 14, alignItems: "center", flexWrap: "wrap" }}>
+      <select className="field-select" style={{ marginBottom: 0, width: "auto", minWidth: 180 }} value={deptFilter} onChange={(event) => setDeptFilter(event.target.value)}>
+        <option value="all">{t.allDepartments}</option>
+        {departments.map((dept) => <option key={dept.id} value={dept.id}>{dept.name}</option>)}
+        {employees.some((emp) => emp.departmentIds.length === 0) ? <option value="none">{t.noDepartment}</option> : null}
+      </select>
+      <button type="button" className="btn btn-primary" style={{ marginLeft: "auto" }} disabled={saving || !employees.length} onClick={() => void save()}>{t.contractSave}</button>
+    </div>
+    <div className="card schedule-desktop-only">
+      <table className="bud-table" style={{ width: "100%" }}>
+        <thead><tr><th>{t.colEmployee}</th><th>{t.colDepartment}</th><th>{t.contractDays}</th><th>{t.contractHours}</th></tr></thead>
+        <tbody>
+          {visible.length ? visible.map((emp) => <tr key={emp.key}>
+            <td>{emp.name}</td>
+            <td>{emp.departmentName || t.noDepartment}</td>
+            <td><input className="field-input" inputMode="numeric" aria-label={`${emp.name} ${t.contractDays}`} style={{ width: 88, marginBottom: 0 }} value={draft[emp.key]?.days ?? ""} onChange={(event) => edit(emp.key, "days", event.target.value)} /></td>
+            <td><input className="field-input" inputMode="decimal" aria-label={`${emp.name} ${t.contractHours}`} style={{ width: 88, marginBottom: 0 }} value={draft[emp.key]?.hours ?? ""} onChange={(event) => edit(emp.key, "hours", event.target.value)} /></td>
+          </tr>) : <tr><td colSpan={4} style={{ textAlign: "center", color: "var(--text3)", padding: 20 }}>{t.emptyEmployees}</td></tr>}
+        </tbody>
+      </table>
+    </div>
+    <div className="schedule-mobile-only schedule-request-list">
+      {visible.length ? visible.map((emp) => <article key={emp.key} className="hov-card schedule-request-card">
+        <div className="schedule-request-heading"><div><strong>{emp.name}</strong><small>{emp.departmentName || t.noDepartment}</small></div></div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 12 }}>
+          <label className="field-lbl">{t.contractDays}<input className="field-input" inputMode="numeric" value={draft[emp.key]?.days ?? ""} onChange={(event) => edit(emp.key, "days", event.target.value)} /></label>
+          <label className="field-lbl">{t.contractHours}<input className="field-input" inputMode="decimal" value={draft[emp.key]?.hours ?? ""} onChange={(event) => edit(emp.key, "hours", event.target.value)} /></label>
+        </div>
+      </article>) : <div className="schedule-empty-card">{t.emptyEmployees}</div>}
+    </div>
+  </Shell>;
+}
+
 export function ScheduleStatsPage() {
   const t = useT();
   const router = useRouter();
   const { isPlanner, ready, departments, employees } = useSchedule();
   const scheduledHours = weekWorkHours(employees);
+  const overtime = contractOvertime(employees);
   const avgHours = employees.length ? scheduledHours / employees.length : 0;
   const absenceDays = employees.reduce((total, emp) => total + emp.shifts.filter((shift) => shift.kind === "off" || shift.kind === "vac").length, 0);
   const homeHours = hoursForHomeDepartment(employees);
@@ -667,7 +792,7 @@ export function ScheduleStatsPage() {
     <div className="kpi-row schedule-stats-kpis" style={{ marginBottom: 18 }}>
       <div className="kpi"><div className="kpi-lbl">{t.kpiTotalHours}</div><div className="kpi-val">{formatWorkHours(scheduledHours)}<span>{t.hoursUnit}</span></div></div>
       <div className="kpi"><div className="kpi-lbl">{t.kpiAvgHours}</div><div className="kpi-val">{formatWorkHours(avgHours)}<span>{t.hoursUnit}</span></div></div>
-      <div className="kpi"><div className="kpi-lbl">{t.kpiOvertime}</div><div className="kpi-val">0<span>{t.hoursUnit}</span></div></div>
+      <div className="kpi"><div className="kpi-lbl">{t.kpiOvertime}</div><div className="kpi-val">{overtime == null ? t.dash : formatWorkHours(overtime)}<span>{overtime == null ? "" : t.hoursUnit}</span></div><div className="kpi-sub">{overtime == null ? t.overtimeNone : t.overtimeVsContract}</div></div>
       <div className="kpi"><div className="kpi-lbl">{t.kpiAbsenceDays}</div><div className="kpi-val">{absenceDays}<span>{t.daysUnit}</span></div></div>
     </div>
     <div className="card">
