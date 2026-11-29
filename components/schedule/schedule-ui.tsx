@@ -686,18 +686,17 @@ export function ScheduleContractsPage() {
 
   async function save() {
     if (saving) return;
-    const contracts = employees.flatMap((emp) => {
+    const payload: { userId: string; days: number | null; hours: number | null }[] = [];
+    for (const emp of employees) {
       const row = draft[emp.key] ?? { days: emp.contractDays == null ? "" : String(emp.contractDays), hours: contractText(emp.contractHours) };
       const days = parseContractDays(row.days);
       const hours = parseContractHours(row.hours);
-      if (days === "invalid" || hours === "invalid") return [{ invalid: true as const }];
-      return [{ userId: emp.key, days, hours }];
-    });
-    if (contracts.some((row) => "invalid" in row)) {
-      toast({ message: t.contractInvalid, tone: "error" });
-      return;
+      if (days === "invalid" || hours === "invalid") {
+        toast({ message: t.contractInvalid, tone: "error" });
+        return;
+      }
+      payload.push({ userId: emp.key, days, hours });
     }
-    const payload = contracts.flatMap((row) => "userId" in row ? [row] : []);
     setSaving(true);
     try {
       const response = await fetch("/api/schedule/contracts", {

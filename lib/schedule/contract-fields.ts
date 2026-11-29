@@ -1,6 +1,6 @@
-export function contractHoursNumber(value: { valueOf(): number } | number | null | undefined) {
-  if (value == null) return null;
-  const hours = Number(value);
+export function contractHoursNumber(value: unknown) {
+  if (value == null || value === "") return null;
+  const hours = typeof value === "number" ? value : Number(String(value));
   return Number.isFinite(hours) ? hours : null;
 }
 
