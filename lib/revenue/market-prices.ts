@@ -18,19 +18,25 @@ export function mean(values: Array<number | null | undefined>) {
   return round2(amounts.reduce((sum, value) => sum + value, 0) / amounts.length);
 }
 
-// A competitor's saved per-date prices (written by "Update prices") -> ADR per date.
-// Older rows only hold one price per date, which is used as both min and max.
+// Middle value (average of the two middle ones for an even count). Outliers do not pull it the way a mean does.
+export function median(values: Array<number | null | undefined>) {
+  const amounts = values.filter((value): value is number => typeof value === "number" && Number.isFinite(value)).sort((a, b) => a - b);
+  if (!amounts.length) return null;
+  const middle = Math.floor(amounts.length / 2);
+  return round2(amounts.length % 2 ? amounts[middle] : (amounts[middle - 1] + amounts[middle]) / 2);
+}
+
+// A competitor's saved per-date prices (written by "Update prices") -> bookable price per date.
+// Uses minPrice / price only. Does not average with the struck-through max.
 export function dailyFromMentions(mentions: unknown, dates: Set<string>) {
   const result = new Map<string, number>();
   if (!Array.isArray(mentions)) return result;
   for (const entry of mentions) {
     if (!entry || typeof entry !== "object") continue;
-    const item = entry as { date?: unknown; price?: unknown; minPrice?: unknown; maxPrice?: unknown };
+    const item = entry as { date?: unknown; price?: unknown; minPrice?: unknown };
     if (typeof item.date !== "string" || !dates.has(item.date)) continue;
-    const min = num(item.minPrice ?? item.price);
-    const max = num(item.maxPrice ?? item.price);
-    const adr = mean([min, max]);
-    if (adr !== null && adr > 0) result.set(item.date, adr);
+    const price = num(item.minPrice ?? item.price);
+    if (price !== null && price > 0) result.set(item.date, price);
   }
   return result;
 }
@@ -60,7 +66,7 @@ export function competitorsOnDate(competitors: Array<{ days: Map<string, number>
     }
   }
   return {
-    avg: mean(used),
+    avg: median(used),
     low: actual.length ? Math.min(...actual) : null,
     high: actual.length ? Math.max(...actual) : null,
     count: used.length,
@@ -115,7 +121,7 @@ export async function loadMarketPrices(prisma: PrismaClient, hotelTenantId: stri
     reviewCount: row.reviewCount,
     distanceKm: row.rawPayload && typeof row.rawPayload === "object" && !Array.isArray(row.rawPayload) ? num((row.rawPayload as { distKm?: unknown }).distKm) : null,
     days: dailyFromMentions(row.mentions, dateSet),
-  })).map((competitor) => ({ ...competitor, overall: mean([...competitor.days.values()]) }));
+  })).map((competitor) => ({ ...competitor, overall: median([...competitor.days.values()]) }));
 
   const ownByDate = new Map<string, Array<{ price: number | null; weight: number }>>();
   const byCategory = new Map<string, Array<{ date: string; price: number }>>();
@@ -150,13 +156,14 @@ export async function loadMarketPrices(prisma: PrismaClient, hotelTenantId: stri
     days,
     categories: new Map([...byCategory.entries()].flatMap(([id, list]) => { const average = mean(list.map((item) => item.price)); return average === null ? [] : [[id, average] as const]; })),
     categoryDaily: byCategory,
-    competitorAverage: mean(values.map((day) => day.competitorAvg)),
+    // Market level = median of each day's competitor median (same idea as the hotel ADR column).
+    competitorAverage: median(values.map((day) => day.competitorAvg)),
     competitors: competitors.map((competitor) => ({
       name: competitor.name,
       distanceKm: competitor.distanceKm,
       rating: competitor.rating,
       reviewCount: competitor.reviewCount,
-      averageRate: mean([...competitor.days.values()]),
+      averageRate: median([...competitor.days.values()]),
       daysWithPrice: competitor.days.size,
     })).filter((competitor) => competitor.daysWithPrice > 0),
   };

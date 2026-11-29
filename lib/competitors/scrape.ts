@@ -29,7 +29,8 @@ export type SearchHotel = {
 export type DailyPrice = { date: string; min: number; max: number; adr: number };
 
 export function dailyMentions(daily: DailyPrice[]) {
-  return daily.map((day) => ({ date: day.date, price: day.min, minPrice: day.min, maxPrice: day.max, adr: day.adr }));
+  // price / minPrice / adr are the bookable offer for that night; maxPrice may be the struck-through list price.
+  return daily.map((day) => ({ date: day.date, price: day.min, minPrice: day.min, maxPrice: day.max, adr: day.min }));
 }
 
 type HotelItem = {
@@ -52,11 +53,18 @@ export function matchStoredCompetitor<T extends { key: string; title: string }>(
   return found.find((item) => item.key === row.externalKey) ?? found.find((item) => competitorNameKey(item.title) === competitorNameKey(row.name)) ?? null;
 }
 
+// Middle value of the prices (average of the two middle ones for an even count).
+// Used for a hotel's ADR over several nights and for the market level. Not (min+max)/2 of one night.
+export function medianPrices(values: Array<number | null | undefined>) {
+  const amounts = values.filter((value): value is number => typeof value === "number" && Number.isFinite(value)).sort((a, b) => a - b);
+  if (!amounts.length) return null;
+  const middle = Math.floor(amounts.length / 2);
+  return Math.round((amounts.length % 2 ? amounts[middle] : (amounts[middle - 1] + amounts[middle]) / 2) * 100) / 100;
+}
+
+// Kept for older call sites that only have a min/max pair (e.g. Xotelo). Prefer medianPrices with nightly prices.
 export function averageAdr(minPrice: number | null, maxPrice: number | null) {
-  const low = minPrice ?? maxPrice;
-  const high = maxPrice ?? minPrice;
-  if (low === null || high === null) return null;
-  return Math.round(((low + high) / 2) * 100) / 100;
+  return medianPrices([minPrice, maxPrice]);
 }
 
 type TaskMeta = { date: string };
@@ -89,7 +97,7 @@ export function selectHotels(
   hotelName: string,
   mustInclude: string[],
   radiusKm = RADIUS_KM,
-  stayDate?: string,
+  _stayDate?: string,
 ) {
   const merged = new Map<string, { item: HotelItem; prices: Record<string, number>; ranges: Record<string, DayRange> }>();
   for (const batch of batches) {
@@ -109,10 +117,13 @@ export function selectHotels(
     const longitude = numberOrNull(entry.item.location?.longitude);
     const distance = latitude !== null && longitude !== null ? distanceKm(origin.latitude, origin.longitude, latitude, longitude) : null;
     if (distance !== null && distance > radiusKm) return [];
-    const today = stayDate ? entry.ranges[stayDate] : undefined;
-    const spans = Object.values(entry.ranges);
-    const minPrice = today?.min ?? (spans.length ? Math.min(...spans.map((span) => span.min)) : null);
-    const maxPrice = today?.max ?? (spans.length ? Math.max(...spans.map((span) => span.max)) : null);
+    // Per night: bookable price is the quoted offer (the lower figure). Struck-through list price is only kept as max.
+    const daily = Object.entries(entry.ranges)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, span]) => ({ date, min: span.min, max: span.max, adr: span.min }));
+    const bookable = daily.map((day) => day.adr);
+    const minPrice = bookable.length ? Math.min(...bookable) : null;
+    const maxPrice = bookable.length ? Math.max(...bookable) : null;
     const own = isOwnHotel(entry.item.title ?? "", hotelName);
     const title = own ? `[OWN HOTEL] ${entry.item.title}` : entry.item.title ?? "";
     return [{
@@ -128,11 +139,10 @@ export function selectHotels(
       image: entry.item.overview_images?.find((image) => typeof image === "string" && image.trim()) ?? null,
       minPrice,
       maxPrice,
-      adr: averageAdr(minPrice, maxPrice),
+      // Hotel ADR = median of the bookable nightly prices (not (min+max)/2 of one night).
+      adr: medianPrices(bookable),
       prices: entry.prices,
-      daily: Object.entries(entry.ranges)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([date, span]) => ({ date, min: span.min, max: span.max, adr: averageAdr(span.min, span.max) ?? span.min })),
+      daily,
       raw: { ...entry.item, title, distKm: distance, priceList: entry.prices, own },
     } satisfies SearchHotel];
   });

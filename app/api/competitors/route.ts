@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { accessibleModules } from "../../../lib/auth/module-access";
 import { getSessionUserId } from "../../../lib/auth/session";
 import { prisma } from "../../../lib/prisma";
-import { averageAdr } from "../../../lib/competitors/scrape";
+import { medianPrices } from "../../../lib/competitors/scrape";
 import { listForecastNarrative } from "../../../lib/revenue/narratives";
 import { hasTrustedOrigin } from "../../../lib/security/request-origin";
 
@@ -31,6 +31,7 @@ function distance(value: unknown) {
 }
 
 // Per-day prices saved by the last scrape (today onwards), shown under "Next 14 days".
+// ADR for a night is the bookable quoted price (min), not (min+max)/2.
 function dailyPrices(mentions: unknown) {
   if (!Array.isArray(mentions)) return [];
   const today = new Date().toISOString().slice(0, 10);
@@ -38,9 +39,9 @@ function dailyPrices(mentions: unknown) {
     if (!entry || typeof entry !== "object") return [];
     const item = entry as { date?: unknown; price?: unknown; minPrice?: unknown; maxPrice?: unknown };
     if (typeof item.date !== "string" || item.date < today) return [];
-    const min = amount(item.minPrice ?? item.price);
-    const max = amount(item.maxPrice ?? item.price);
-    return [{ date: item.date, minPrice: min, maxPrice: max, adr: averageAdr(min, max) }];
+    const price = amount(item.minPrice ?? item.price);
+    if (price === null) return [];
+    return [{ date: item.date, minPrice: price, maxPrice: amount(item.maxPrice ?? item.price) ?? price, adr: price }];
   }).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 14);
 }
 
@@ -82,19 +83,22 @@ export async function GET() {
     summary: narrative.competitor,
     hotels: rows.filter((row) => !row.name.startsWith("[OWN HOTEL] ")).map((row) => {
       const stars = Number(row.accommodationType);
+      const daily = dailyPrices(row.mentions);
+      const bookable = daily.map((day) => day.adr);
+      // Min / max = lowest and highest bookable night; ADR = median of those nights.
       return {
         id: row.id,
         name: row.name,
         own: false,
         rating: row.rating,
         reviewCount: row.reviewCount,
-        minPrice: amount(row.minPrice),
-        maxPrice: amount(row.maxPrice),
-        adr: averageAdr(amount(row.minPrice), amount(row.maxPrice)) ?? amount(row.adr),
+        minPrice: bookable.length ? Math.min(...bookable) : amount(row.minPrice),
+        maxPrice: bookable.length ? Math.max(...bookable) : amount(row.maxPrice),
+        adr: medianPrices(bookable) ?? amount(row.adr),
         url: row.url ?? "",
         stars: Number.isInteger(stars) && stars > 0 ? Math.min(stars, 5) : null,
         distanceKm: distance(row.rawPayload),
-        daily: dailyPrices(row.mentions),
+        daily,
         fetchedAt: row.lastFetchedAt.toISOString(),
       };
     }),

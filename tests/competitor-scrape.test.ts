@@ -59,7 +59,7 @@ test("scrape keeps only the hotels typed under Must include", () => {
   assert.equal(selectHotels([], { latitude: 0, longitude: 0 }, "X", []).selected.length, 0);
 });
 
-test("uses today's quoted min and max and sets ADR to their average", () => {
+test("hotel ADR is the median of bookable nightly prices, not (min+max)/2 of one night", () => {
   const result = selectHotels([
     {
       date: "2026-11-20",
@@ -75,9 +75,10 @@ test("uses today's quoted min and max and sets ADR to their average", () => {
     },
   ], { latitude: 46.5207, longitude: 11.4248 }, "Weihrerhof", [], 6, "2026-11-20");
 
+  // Bookable nights are 160 and 400 (220 is the struck-through list price, not averaged in).
   assert.equal(result.hotels[0]?.minPrice, 160);
-  assert.equal(result.hotels[0]?.maxPrice, 220);
-  assert.equal(result.hotels[0]?.adr, 190);
+  assert.equal(result.hotels[0]?.maxPrice, 400);
+  assert.equal(result.hotels[0]?.adr, 280);
 });
 
 test("price updates match a saved competitor and ignore a new one", () => {
@@ -107,7 +108,7 @@ test("keeps min, max and ADR for every date", () => {
     { date: "2026-11-25", items: [{ title: "Hotel Am Hang", hotel_identifier: "hang", prices: { price: 200 } }] },
   ], origin, "Weihrerhof", ["Am Hang"], 6, "2026-11-24");
   assert.deepEqual(result.selected[0]?.daily, [
-    { date: "2026-11-24", min: 160, max: 220, adr: 190 },
+    { date: "2026-11-24", min: 160, max: 220, adr: 160 },
     { date: "2026-11-25", min: 200, max: 200, adr: 200 },
   ]);
 });
