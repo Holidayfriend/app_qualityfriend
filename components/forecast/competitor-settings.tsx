@@ -9,9 +9,10 @@ type Settings = {
   locationCode: number | null;
   locationName: string | null;
   mustInclude: string[];
+  halfBoardSupplementPerPerson: number;
 };
 
-const empty: Settings = { latitude: null, longitude: null, locationCode: null, locationName: null, mustInclude: [] };
+const empty: Settings = { latitude: null, longitude: null, locationCode: null, locationName: null, mustInclude: [], halfBoardSupplementPerPerson: 45 };
 
 type ScrapeHotel = { name: string; distanceKm: number | null; minPrice: number | null; maxPrice: number | null; rating: number | null; reviewCount: number | null };
 type ScrapeResult = { saved: number; mustHave: Array<{ name: string; found: boolean }>; hotels: ScrapeHotel[] };
@@ -22,6 +23,7 @@ export function CompetitorSettings() {
   const [latitude, setLatitude] = useState("");
   const [longitude, setLongitude] = useState("");
   const [tags, setTags] = useState<string[]>([]);
+  const [halfBoard, setHalfBoard] = useState("45");
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -44,6 +46,7 @@ export function CompetitorSettings() {
         setLatitude(data.latitude === null ? "" : String(data.latitude));
         setLongitude(data.longitude === null ? "" : String(data.longitude));
         setTags(data.mustInclude ?? []);
+        setHalfBoard(String(data.halfBoardSupplementPerPerson ?? 45));
       })
       .catch(() => {
         if (active) setError(t.loadFailed);
@@ -126,7 +129,7 @@ export function CompetitorSettings() {
       const response = await fetch("/api/competitors/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ latitude, longitude, mustInclude: tags }),
+        body: JSON.stringify({ latitude, longitude, mustInclude: tags, halfBoardSupplementPerPerson: halfBoard }),
       });
       const data = await response.json().catch(() => null) as (Settings & { error?: string }) | null;
       if (!response.ok) {
@@ -138,6 +141,7 @@ export function CompetitorSettings() {
       setLatitude(data.latitude === null ? "" : String(data.latitude));
       setLongitude(data.longitude === null ? "" : String(data.longitude));
       setTags(data.mustInclude ?? []);
+      setHalfBoard(String(data.halfBoardSupplementPerPerson ?? 45));
       setNotice(t.saved);
     } catch {
       setError(t.lookupFailed);
@@ -163,6 +167,12 @@ export function CompetitorSettings() {
           <label className="block text-[12px] font-semibold text-[var(--qf-text-muted)]">{t.longitude}
             <input value={longitude} onChange={(event) => setLongitude(event.target.value)} inputMode="decimal" aria-label={t.longitude} className="mt-[5px] w-full rounded-[7px] border border-[var(--qf-border)] px-3 py-[9px] text-[13.5px] font-normal text-[var(--qf-text)] outline-none focus:border-[var(--qf-accent)]" />
           </label>
+        </div>
+        <div className="mt-4 max-w-[280px]">
+          <label className="block text-[12px] font-semibold text-[var(--qf-text-muted)]">{t.halfBoardSupplement}
+            <input value={halfBoard} onChange={(event) => setHalfBoard(event.target.value)} inputMode="decimal" aria-label={t.halfBoardSupplement} className="mt-[5px] w-full rounded-[7px] border border-[var(--qf-border)] px-3 py-[9px] text-[13.5px] font-normal text-[var(--qf-text)] outline-none focus:border-[var(--qf-accent)]" />
+          </label>
+          <p className="mt-1 text-[12px] text-[var(--qf-text-muted)]">{t.halfBoardSupplementHint}</p>
         </div>
         <div className="mt-4">
           <p className="text-[12px] font-semibold text-[var(--qf-text-muted)]">{t.mustInclude}</p>
@@ -222,6 +232,7 @@ export function CompetitorSettings() {
 
 function message(code: string | undefined, t: ReturnType<typeof useForecast>["competitors"], missing?: string[]) {
   if (code === "INVALID_POSITION" || missing?.includes("POSITION")) return t.missingPosition;
+  if (code === "INVALID_HALF_BOARD") return t.halfBoardInvalid;
   if (code === "TOO_MANY") return t.tagLimit;
   if (code === "LOCATION_NOT_FOUND") return t.locationMissing;
   if (code === "CREDENTIALS_MISSING") return t.credentialsMissing;

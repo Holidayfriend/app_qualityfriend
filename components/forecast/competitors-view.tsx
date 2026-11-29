@@ -240,6 +240,7 @@ export function CompetitorsView() {
               <span className="text-[12px] text-[var(--qf-text-muted)]">{hotel.reviewCount ?? 0} {t.reviews}</span>
             </div>
             <p className="text-[13px] text-[var(--qf-text-muted)]">{rangeText(hotel.minPrice, hotel.maxPrice)}</p>
+            <p className="mt-1 text-[11px] text-[var(--qf-text-muted)]">{t.boardPublic}</p>
             <p className="mt-1 text-[12px] text-[var(--qf-text-muted)]">{hotel.distanceKm === null ? "–" : `${hotel.distanceKm.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km`}</p>
             <p className="mt-2 text-[12px] text-[var(--qf-text-muted)]">{t.priceUpdated}: {formatUpdated(hotel.fetchedAt, locale)}</p>
           </article>

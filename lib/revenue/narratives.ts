@@ -101,9 +101,9 @@ function priceFallback(days: number, occupancy: number | null, current: number |
   const recommendedText = recommended == null ? "–" : `${recommended}€`;
   const competitorText = competitor == null ? "–" : `${competitor}€`;
   return {
-    en: `Across the next ${days} days, average occupancy is ${occ}. The current average rate is ${currentText}, the recommended average rate is ${recommendedText} and the competitor average is ${competitorText}.`,
-    de: `In den nächsten ${days} Tagen liegt die durchschnittliche Auslastung bei ${occ}. Der aktuelle Durchschnittspreis ist ${currentText}, der empfohlene ${recommendedText} und der Mitbewerber-Durchschnitt ${competitorText}.`,
-    it: `Nei prossimi ${days} giorni l'occupazione media è ${occ}. Il prezzo medio attuale è ${currentText}, quello consigliato ${recommendedText} e la media dei concorrenti ${competitorText}.`,
+    en: `Across the next ${days} days, average occupancy is ${occ}. The current average HP rate is ${currentText}, the recommended average rate is ${recommendedText} and the competitor public median is ${competitorText}.`,
+    de: `In den nächsten ${days} Tagen liegt die durchschnittliche Auslastung bei ${occ}. Der aktuelle HP-Durchschnittspreis ist ${currentText}, der empfohlene ${recommendedText} und der öffentliche Mitbewerber-Median ${competitorText}.`,
+    it: `Nei prossimi ${days} giorni l'occupazione media è ${occ}. Il prezzo medio HP attuale è ${currentText}, quello consigliato ${recommendedText} e la mediana pubblica dei concorrenti ${competitorText}.`,
   };
 }
 
@@ -111,9 +111,9 @@ function competitorFallback(own: number | null, competitorAvg: number | null, co
   const ownText = own == null ? "–" : `${own}€`;
   const avgText = competitorAvg == null ? "–" : `${competitorAvg}€`;
   return {
-    en: `Your ADR is ${ownText}. The average ADR of ${count} competitors is ${avgText}.`,
-    de: `Ihr ADR ist ${ownText}. Der durchschnittliche ADR von ${count} Mitbewerbern ist ${avgText}.`,
-    it: `Il vostro ADR è ${ownText}. L'ADR medio di ${count} concorrenti è ${avgText}.`,
+    en: `Your HP rate is ${ownText}. The public median ADR of ${count} competitors is ${avgText} (mostly B&B / room only, not half board).`,
+    de: `Ihr HP-Preis ist ${ownText}. Der öffentliche Median-ADR von ${count} Mitbewerbern ist ${avgText} (meist Frühstück / nur Zimmer, nicht Halbpension).`,
+    it: `Il vostro prezzo HP è ${ownText}. L'ADR mediano pubblico di ${count} concorrenti è ${avgText} (di solito B&B / solo camera, non mezza pensione).`,
   };
 }
 
@@ -158,29 +158,31 @@ export async function generateForecastNarratives(prisma: PrismaClient, hotelTena
     daysWithPrice: hotel.daysWithPrice,
   }));
   const occupancies = days.map((day) => day.occupancy);
+  const competitorMedian = money(market.competitorAverage) ?? average(days.map((day) => day.competitorAvg));
   const priceFacts = {
     days: days.length,
     "average occupancy percent": average(occupancies),
     "lowest occupancy percent": occupancies.length ? Math.min(...occupancies) : null,
     "highest occupancy percent": occupancies.length ? Math.max(...occupancies) : null,
-    "average current rate EUR": average(days.map((day) => day.current)),
+    "average current HP rate EUR": average(days.map((day) => day.current)),
     "average recommended rate EUR": average(days.map((day) => day.recommended)),
-    "average competitor rate EUR": average(days.map((day) => day.competitorAvg)),
+    "competitor public median EUR": competitorMedian,
+    "our board": "half board (HP)",
+    "competitor board": "public scrape, mostly B&B or room only",
     "days that need an urgent change": days.filter((day) => day.status === "URGENT").length,
     "days that need an adjustment": days.filter((day) => day.status === "ADJUST").length,
     "days already at the right rate": days.filter((day) => day.status === "OPTIMAL").length,
   };
-  const price = await ask(prisma, hotelTenantId, { task: "Summarize the price recommendation for these days.", ...priceFacts }, priceFallback(days.length, priceFacts["average occupancy percent"], priceFacts["average current rate EUR"], priceFacts["average recommended rate EUR"], priceFacts["average competitor rate EUR"]));
+  const price = await ask(prisma, hotelTenantId, { task: "Summarize the price recommendation for these days. Our rates are half board; competitor figures are the public median.", ...priceFacts }, priceFallback(days.length, priceFacts["average occupancy percent"], priceFacts["average current HP rate EUR"], priceFacts["average recommended rate EUR"], competitorMedian));
   const closest = [...others].sort((left, right) => (left.distanceKm ?? 999) - (right.distanceKm ?? 999)).slice(0, 6);
-  const ownRate = priceFacts["average current rate EUR"];
-  const competitorRate = average(days.map((day) => day.competitorAvg));
+  const ownRate = priceFacts["average current HP rate EUR"];
   const competitor = await ask(prisma, hotelTenantId, {
-    task: "In two sentences, compare our average room price for the next 14 days with these competitors' average prices for 2 adults. Name at most three hotels. Do not list every hotel.",
-    ourAverageRateEUR: ownRate,
+    task: "In two sentences, compare our half-board (HP) average room price for the next 14 days with the public median of these competitors for 2 adults. Say that competitor prices are mostly B&B or room only. Name at most three hotels. Do not list every hotel.",
+    ourAverageHpRateEUR: ownRate,
     competitorCount: others.length,
-    averageCompetitorRateEUR: competitorRate,
-    nearestCompetitors: closest.map((hotel) => ({ name: hotel.name, averageRateEUR: hotel.adr, distanceKm: hotel.distanceKm, rating: hotel.rating, daysWithPrice: hotel.daysWithPrice })),
-  }, competitorFallback(ownRate, competitorRate, others.length));
+    competitorPublicMedianEUR: competitorMedian,
+    nearestCompetitors: closest.map((hotel) => ({ name: hotel.name, publicMedianRateEUR: hotel.adr, distanceKm: hotel.distanceKm, rating: hotel.rating, daysWithPrice: hotel.daysWithPrice })),
+  }, competitorFallback(ownRate, competitorMedian, others.length));
   const generatedAt = new Date();
   await prisma.forecastNarrative.upsert({
     where: { hotelTenantId },

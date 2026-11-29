@@ -4,6 +4,7 @@ import { completeHotelChatJson } from "../ai/complete";
 import { hotelLocalIso } from "../hotel/clock";
 import { occupancyPercent } from "../housekeeping/dashboard-summary";
 import { addDaysIso } from "../schedule/week";
+import { competitorHpEquivalent, DEFAULT_HALF_BOARD_PER_PERSON } from "./board";
 import { OWN_HOTEL_PREFIX, loadMarketPrices } from "./market-prices";
 
 export const REVENUE_WEEK_DAYS = 14;
@@ -16,12 +17,17 @@ export type RevenueStatus = "URGENT" | "ADJUST" | "OPTIMAL";
 export type RevenueDayInput = {
   date: string;
   occupancy: number;
+  // Our TAG_HP price for 2 adults (half board).
   current: number | null;
+  // Public competitor median as scraped (mostly B&B / room only) — stored and shown in the UI.
   competitorAvg: number | null;
+  // Same public median + half-board supplement for 2 adults — used for fair compare vs our HP rate.
+  competitorComparable?: number | null;
   competitorLowest?: number | null;
   competitorHighest?: number | null;
   competitorCount?: number;
   competitorPricedThatNight?: number;
+  halfBoardSupplementPerPerson?: number;
 };
 
 export function weekDates(startIso: string, days = REVENUE_WEEK_DAYS) {
@@ -134,9 +140,25 @@ async function recommendRates(prisma: PrismaClient, hotelTenantId: string, days:
     parsed = await completeHotelChatJson(prisma, hotelTenantId, [
       {
         role: "system",
-        content: "You recommend one nightly room rate in EUR for each stay date. Use only the facts given. Do not add events, weather, last year, or any number that is not in the facts. For each date, current is this hotel's own average room price for 2 adults that night (from our imported rates, null if we have none). competitorAvg is the average competitor price for 2 adults over competitorCount hotels (a hotel with no price that night counts with its average price from other nights), competitorPricedThatNight of them had a real price that night, and competitorLowest and competitorHighest are the lowest and highest of those real prices (null if none). Trust competitorAvg less when competitorPricedThatNight is 0 or 1. Occupancy is the percent of rooms already booked that night. Raise the rate when occupancy is high and current is at or below competitorAvg. Lower it slightly when occupancy is low and current is above competitorAvg. Keep it close when occupancy is moderate. If competitorAvg is null, decide from current and occupancy only. If current is null, base the rate on competitorAvg. Return JSON only: {\"rates\":[{\"date\":\"YYYY-MM-DD\",\"rate\":380}]}. Include every date once. rate is a positive number.",
+        content: "You recommend one nightly room rate in EUR for each stay date. Use only the facts given. Do not add events, weather, last year, or any number that is not in the facts. For each date: currentHp is this hotel's own half-board (HP) room price for 2 adults; competitorPublicMedian is the median of the competitors' public scraped prices that night (usually B&B or room only, not half board); competitorHpEquivalent is competitorPublicMedian plus halfBoardSupplementFor2Adults so it is comparable to currentHp; never compare currentHp directly to competitorPublicMedian. competitorHotels is how many hotels had a public price that night; trust the competitor figures less when that count is 0 or 1. Occupancy is the percent of rooms already booked. Raise the HP rate when occupancy is high and currentHp is at or below competitorHpEquivalent. Lower it slightly when occupancy is low and currentHp is clearly above competitorHpEquivalent. Keep it close when occupancy is moderate. If competitorHpEquivalent is null, decide from currentHp and occupancy only. Return JSON only: {\"rates\":[{\"date\":\"YYYY-MM-DD\",\"rate\":<positive number>}]}. Include every date once. rate is a positive HP room rate for 2 adults.",
       },
-      { role: "user", content: JSON.stringify({ days }) },
+      {
+        role: "user",
+        content: JSON.stringify({
+          days: days.map((day) => ({
+            date: day.date,
+            occupancyPercent: day.occupancy,
+            currentHp: day.current,
+            competitorPublicMedian: day.competitorAvg,
+            competitorHpEquivalent: day.competitorComparable ?? null,
+            halfBoardSupplementPerPerson: day.halfBoardSupplementPerPerson ?? DEFAULT_HALF_BOARD_PER_PERSON,
+            halfBoardSupplementFor2Adults: (day.halfBoardSupplementPerPerson ?? DEFAULT_HALF_BOARD_PER_PERSON) * 2,
+            competitorHotels: day.competitorPricedThatNight ?? day.competitorCount ?? 0,
+            competitorLowestPublic: day.competitorLowest ?? null,
+            competitorHighestPublic: day.competitorHighest ?? null,
+          })),
+        }),
+      },
     ], { temperature: 0.2, timeoutMs: 60_000 });
     ai = parsed != null;
   } catch (error) {
@@ -144,31 +166,41 @@ async function recommendRates(prisma: PrismaClient, hotelTenantId: string, days:
   }
   return {
     ai,
-    rates: new Map(days.map((day) => [day.date, rateForDate(parsed, day.date) ?? fallbackRate(day.occupancy, day.current, day.competitorAvg)])),
+    rates: new Map(days.map((day) => [
+      day.date,
+      rateForDate(parsed, day.date) ?? fallbackRate(day.occupancy, day.current, day.competitorComparable ?? day.competitorAvg),
+    ])),
   };
 }
 
 export async function generateHotelRevenueWeek(prisma: PrismaClient, hotelTenantId: string, startIso: string) {
   const dates = weekDates(startIso);
-  const [capacity, occupied, market, legacy] = await Promise.all([
+  const [capacity, occupied, market, legacy, settings] = await Promise.all([
     prisma.room.count({ where: { hotelTenantId, isActive: true, archivedAt: null } }),
     occupiedByDate(prisma, hotelTenantId, dates),
     loadMarketPrices(prisma, hotelTenantId, dates),
     loadHotelAdr(prisma, hotelTenantId),
+    prisma.competitorSettings.findUnique({ where: { hotelTenantId }, select: { halfBoardSupplementPerPerson: true } }),
   ]);
-  // Real per-day prices: our imported rates and the competitors' prices for that date.
-  // The old single ADR snapshot is only a fallback while nothing has been imported/scraped yet.
+  const halfBoardPerPerson = settings?.halfBoardSupplementPerPerson == null
+    ? DEFAULT_HALF_BOARD_PER_PERSON
+    : Number(settings.halfBoardSupplementPerPerson);
+  // Real per-day prices: our imported HP rates and the competitors' public prices for that date.
+  // competitorAvg stays the public median (UI); competitorComparable adds half board for fair AI compare.
   const days: RevenueDayInput[] = dates.map((date) => {
     const day = market.days.get(date);
+    const publicMedian = market.hasCompetitors ? day?.competitorAvg ?? null : legacy.competitorAvg;
     return {
       date,
       occupancy: occupancyPercent(occupied.get(date) ?? 0, capacity),
       current: market.hasOwn ? day?.own ?? null : legacy.current,
-      competitorAvg: market.hasCompetitors ? day?.competitorAvg ?? null : legacy.competitorAvg,
+      competitorAvg: publicMedian,
+      competitorComparable: competitorHpEquivalent(publicMedian, halfBoardPerPerson),
       competitorLowest: market.hasCompetitors ? day?.competitorLow ?? null : null,
       competitorHighest: market.hasCompetitors ? day?.competitorHigh ?? null : null,
       competitorCount: market.hasCompetitors ? day?.competitorCount ?? 0 : 0,
       competitorPricedThatNight: market.hasCompetitors ? day?.competitorPriced ?? 0 : 0,
+      halfBoardSupplementPerPerson: halfBoardPerPerson,
     };
   });
   const recommended = await recommendRates(prisma, hotelTenantId, days);

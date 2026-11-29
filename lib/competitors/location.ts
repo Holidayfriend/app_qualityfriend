@@ -64,7 +64,16 @@ export function parseCompetitorSettings(body: unknown) {
     mustInclude.push(name);
   }
   if (mustInclude.length > 10) return { error: "TOO_MANY" as const };
-  return { latitude, longitude, mustInclude };
+  const halfBoard = halfBoardSupplement(data?.halfBoardSupplementPerPerson);
+  if (halfBoard === undefined) return { error: "INVALID_HALF_BOARD" as const };
+  return { latitude, longitude, mustInclude, halfBoardSupplementPerPerson: halfBoard };
+}
+
+function halfBoardSupplement(value: unknown) {
+  if (value === null || value === undefined || value === "") return 45;
+  const parsed = typeof value === "number" ? value : Number(String(value).trim().replace(",", "."));
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 500) return undefined;
+  return Math.round(parsed * 100) / 100;
 }
 
 function coordinate(value: unknown) {

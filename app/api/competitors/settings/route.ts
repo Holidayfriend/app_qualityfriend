@@ -40,6 +40,7 @@ export async function GET() {
     locationCode: settings?.locationCode ?? null,
     locationName: settings?.locationName ?? null,
     mustInclude: names(settings?.mustInclude),
+    halfBoardSupplementPerPerson: settings?.halfBoardSupplementPerPerson == null ? 45 : Number(settings.halfBoardSupplementPerPerson),
   });
 }
 
@@ -101,11 +102,13 @@ export async function PUT(request: Request) {
           latitude: parsed.latitude,
           longitude: parsed.longitude,
           mustInclude: parsed.mustInclude,
+          halfBoardSupplementPerPerson: parsed.halfBoardSupplementPerPerson,
         },
         update: {
           latitude: parsed.latitude,
           longitude: parsed.longitude,
           mustInclude: parsed.mustInclude,
+          halfBoardSupplementPerPerson: parsed.halfBoardSupplementPerPerson,
         },
       });
       await recordAuditLog(tx, {
@@ -116,8 +119,8 @@ export async function PUT(request: Request) {
         entityType: "COMPETITOR_SETTINGS",
         entityId: current.hotelTenantId,
         changes: {
-          before: previous ? { latitude: previous.latitude, longitude: previous.longitude, locationCode: previous.locationCode, mustInclude: previous.mustInclude } : null,
-          after: { latitude: next.latitude, longitude: next.longitude, locationCode: next.locationCode, mustInclude: next.mustInclude },
+          before: previous ? { latitude: previous.latitude, longitude: previous.longitude, locationCode: previous.locationCode, mustInclude: previous.mustInclude, halfBoardSupplementPerPerson: previous.halfBoardSupplementPerPerson == null ? null : Number(previous.halfBoardSupplementPerPerson) } : null,
+          after: { latitude: next.latitude, longitude: next.longitude, locationCode: next.locationCode, mustInclude: next.mustInclude, halfBoardSupplementPerPerson: Number(next.halfBoardSupplementPerPerson) },
         },
       });
       return next;
@@ -129,6 +132,7 @@ export async function PUT(request: Request) {
       locationCode: saved.locationCode,
       locationName: saved.locationName,
       mustInclude: names(saved.mustInclude),
+      halfBoardSupplementPerPerson: Number(saved.halfBoardSupplementPerPerson),
     });
   } catch (error) {
     const code = error instanceof LocationLookupError ? error.code : "LOCATION_LOOKUP_FAILED";
