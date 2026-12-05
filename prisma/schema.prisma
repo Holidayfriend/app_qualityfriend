@@ -989,6 +989,7 @@ model BillingConfiguration {
 
 model User {
   notifications                                  Notification[]
+  pushSubscriptions                              PushSubscription[]
   id                                             String                                    @id @default(uuid()) @db.Uuid
   hotelTenantId                                  String                                    @map("hotel_tenant_id") @db.Uuid
   mcpUserId                                      String?                                   @map("mcp_user_id") @db.VarChar(128)
@@ -1081,6 +1082,22 @@ model User {
   @@index([mcpUserId])
   @@index([passwordResetTokenHash])
   @@map("users")
+}
+
+model PushSubscription {
+  id            String   @id @default(uuid()) @db.Uuid
+  hotelTenantId String   @map("hotel_tenant_id") @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  endpoint      String   @unique @db.Text
+  p256dh        String   @db.Text
+  auth          String   @db.Text
+  userAgent     String?  @map("user_agent") @db.VarChar(255)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  user          User     @relation(fields: [hotelTenantId, userId], references: [hotelTenantId, id], onDelete: Cascade)
+
+  @@index([hotelTenantId, userId])
+  @@map("push_subscriptions")
 }
 
 model Notification {
