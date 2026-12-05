@@ -25,7 +25,7 @@ function isEndpoint(value: unknown): value is string {
   }
 }
 
-function isKey(value: unknown) {
+function isKey(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value) && value.length >= 16 && value.length <= 200;
 }
 
@@ -44,27 +44,17 @@ export async function POST(request: Request) {
   if (!user) return Response.json({ error: "UNAUTHENTICATED" }, { status: 401 });
   if (!publicKey()) return Response.json({ error: "NOT_CONFIGURED" }, { status: 503 });
   const body = await request.json().catch(() => null) as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null;
-  if (!isEndpoint(body?.endpoint) || !isKey(body?.keys?.p256dh) || !isKey(body?.keys?.auth)) {
+  const endpoint = body?.endpoint;
+  const p256dh = body?.keys?.p256dh;
+  const auth = body?.keys?.auth;
+  if (!isEndpoint(endpoint) || !isKey(p256dh) || !isKey(auth)) {
     return Response.json({ error: "INVALID_SUBSCRIPTION" }, { status: 400 });
   }
   const userAgent = request.headers.get("user-agent")?.slice(0, 255) || null;
   await prisma.pushSubscription.upsert({
-    where: { endpoint: body.endpoint },
-    create: {
-      hotelTenantId: user.hotelTenantId,
-      userId: user.id,
-      endpoint: body.endpoint,
-      p256dh: body.keys.p256dh,
-      auth: body.keys.auth,
-      userAgent,
-    },
-    update: {
-      hotelTenantId: user.hotelTenantId,
-      userId: user.id,
-      p256dh: body.keys.p256dh,
-      auth: body.keys.auth,
-      userAgent,
-    },
+    where: { endpoint },
+    create: { hotelTenantId: user.hotelTenantId, userId: user.id, endpoint, p256dh, auth, userAgent },
+    update: { hotelTenantId: user.hotelTenantId, userId: user.id, p256dh, auth, userAgent },
   });
   return Response.json({ subscribed: true });
 }
