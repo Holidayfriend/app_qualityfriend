@@ -15,6 +15,7 @@ import { RichTextEditor, richTextHtml, sanitizeJobHtml, type RichTextEditorHandl
 import { dueWithTime, moveIndex } from "../../lib/checklists/due-time";
 import { hotelLocalIso, readHotelTimeZone } from "../../lib/hotel/clock";
 import { useTasks, type PublicChecklist, type PublicChecklistItem, type PublicTask } from "./tasks-provider";
+import { isOffline, offlineSaveMessage } from "../../lib/pwa/offline";
 
 type T = TasksMessages;
 const WEEKDAYS = ["mo", "tu", "we", "th", "fr", "sa", "su"] as const;
@@ -88,6 +89,8 @@ function aiToday(tasks: PublicTask[]) {
 
 export function TasksDashboardPage() {
   const t = useT();
+  const { locale } = useI18n();
+  const toast = useToast();
   const briefing = useAiRecommendation("TASKS");
   const { tasks, templates, canManage, ready, openCount, overdueCount, dueTodayCount, dueWeekCount, doneWeek, totalWeek, periodic, toggleTask } = useTasks();
   const [dept, setDept] = useState("all");
@@ -137,7 +140,7 @@ export function TasksDashboardPage() {
               const tag = prio(item, t);
               const done = item.status === "done";
               return <div key={item.id} className="todo">
-                <button type="button" className={`todo-cb${done ? " done" : ""}`} aria-label={done ? t.reopen : t.markDone} onClick={() => void toggleTask(item.id)}>{done ? "✓" : ""}</button>
+                <button type="button" className={`todo-cb${done ? " done" : ""}`} aria-label={done ? t.reopen : t.markDone} onClick={() => { if (isOffline()) { toast({ message: offlineSaveMessage(locale), tone: "error" }); return; } void toggleTask(item.id); }}>{done ? "✓" : ""}</button>
                 <AttachmentIndicator attachments={item.attachments} />
                 <Link href={`/tasks/${item.id}`} className={`todo-t${done ? " done" : ""}`}>{item.title}</Link>
                 <div className="todo-dept">{item.assignee}</div>
@@ -197,6 +200,7 @@ export function TasksDashboardPage() {
 
 export function TasksListPage() {
   const t = useT();
+  const { locale } = useI18n();
   const router = useRouter();
   const toast = useToast();
   const { tasks, canManage, ready, reload } = useTasks();
@@ -209,7 +213,7 @@ export function TasksListPage() {
     setDeleting(true);
     try {
       const response = await fetch(`/api/tasks/${pendingDelete.id}`, { method: "DELETE" });
-      if (!response.ok) { toast({ message: t.saveFailed, tone: "error" }); return; }
+      if (!response.ok) { toast({ message: isOffline() ? offlineSaveMessage(locale) : t.saveFailed, tone: "error" }); return; }
       await reload();
       setPendingDelete(null);
     } finally {
@@ -278,6 +282,7 @@ export function TasksListPage() {
 
 export function TaskFormPage({ id }: { id?: string }) {
   const t = useT();
+  const { locale } = useI18n();
   const router = useRouter();
   const toast = useToast();
   const { tasks, departments, users, ready, saveTask } = useTasks();
@@ -312,10 +317,11 @@ export function TaskFormPage({ id }: { id?: string }) {
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     if (!title.trim()) { toast({ message: t.titleRequired, tone: "error" }); return; }
+    if (isOffline()) { toast({ message: offlineSaveMessage(locale), tone: "error" }); return; }
     setBusy(true);
     const nextId = await saveTask(id, { title, assignType, departmentIds, assigneeId, dueIso, note, keepAttachmentIds: kept.map((file) => file.id).filter((fileId): fileId is string => Boolean(fileId)), files: uploads });
     setBusy(false);
-    if (!nextId) { toast({ message: t.saveFailed, tone: "error" }); return; }
+    if (!nextId) { toast({ message: isOffline() ? offlineSaveMessage(locale) : t.saveFailed, tone: "error" }); return; }
     toast({ message: id ? t.savedEdit : t.saved, tone: "success" });
     router.push("/tasks/list");
   }
@@ -347,6 +353,7 @@ export function TaskFormPage({ id }: { id?: string }) {
 
 export function TaskDetailPage({ id }: { id: string }) {
   const t = useT();
+  const { locale } = useI18n();
   const toast = useToast();
   const { tasks, canManage, ready, toggleTask } = useTasks();
   const [busy, setBusy] = useState(false);
@@ -366,10 +373,11 @@ export function TaskDetailPage({ id }: { id: string }) {
   if (!item) return <Shell title={t.pageTitle}><Link href="/tasks/list" className="back-link">{t.backTasks}</Link><div className="card" style={{ maxWidth: 640 }}><div className="cb">{t.emptyTasks}</div></div></Shell>;
 
   async function toggle() {
+    if (isOffline()) { toast({ message: offlineSaveMessage(locale), tone: "error" }); return; }
     setBusy(true);
     const ok = await toggleTask(id, { keepAttachmentIds: kept.map((file) => file.id).filter((fileId): fileId is string => Boolean(fileId)), files: uploads });
     setBusy(false);
-    if (!ok) toast({ message: t.saveFailed, tone: "error" });
+    if (!ok) toast({ message: isOffline() ? offlineSaveMessage(locale) : t.saveFailed, tone: "error" });
   }
 
   return <Shell title={item.title}>
@@ -394,6 +402,7 @@ export function TaskDetailPage({ id }: { id: string }) {
 
 export function ChecklistsListPage() {
   const t = useT();
+  const { locale } = useI18n();
   const router = useRouter();
   const toast = useToast();
   const { checklists, canManage, ready, setChecklistStatus, reload } = useTasks();
@@ -407,7 +416,7 @@ export function ChecklistsListPage() {
     setDeleting(true);
     try {
       const response = await fetch(`/api/checklists/${pendingDelete.id}`, { method: "DELETE" });
-      if (!response.ok) { toast({ message: t.checklistSaveFailed, tone: "error" }); return; }
+      if (!response.ok) { toast({ message: isOffline() ? offlineSaveMessage(locale) : t.checklistSaveFailed, tone: "error" }); return; }
       await reload();
       setPendingDelete(null);
     } finally {
@@ -582,6 +591,7 @@ export function ChecklistFormPage({ id }: { id?: string }) {
 
   async function save(status: "active" | "draft", kind: "checklist" | "template") {
     if (!title.trim()) { toast({ message: t.titleRequired, tone: "error" }); return; }
+    if (isOffline()) { toast({ message: offlineSaveMessage(locale), tone: "error" }); return; }
     setBusy(true);
     const nextDesc = sanitizeJobHtml(descRef.current?.getHtml() ?? desc);
     const nextId = await saveChecklist(id && !asTemplate ? id : undefined, {
@@ -589,7 +599,7 @@ export function ChecklistFormPage({ id }: { id?: string }) {
       keepAttachmentIds: kept.map((file) => file.id).filter((id): id is string => Boolean(id)), files: uploads,
     });
     setBusy(false);
-    if (!nextId) { toast({ message: t.checklistSaveFailed, tone: "error" }); return; }
+    if (!nextId) { toast({ message: isOffline() ? offlineSaveMessage(locale) : t.checklistSaveFailed, tone: "error" }); return; }
     toast({ message: t.checklistSaved, tone: "success" });
     if (kind === "template") router.push("/tasks");
     else router.push(`/tasks/checklists/${nextId}`);
@@ -746,6 +756,7 @@ function ChecklistItemEditor({
   save: (input: { state: PublicChecklistItem["state"]; comment: string; assigneeId: string; keepAttachmentIds: string[]; files: File[] }) => Promise<string | null>;
 }) {
   const t = useT();
+  const { locale } = useI18n();
   const toast = useToast();
   const [state, setState] = useState(row.state);
   const [comment, setComment] = useState(row.comment);
@@ -764,7 +775,7 @@ function ChecklistItemEditor({
     const error = await save({ state, comment, assigneeId, keepAttachmentIds: kept.map((file) => file.id).filter((fileId): fileId is string => Boolean(fileId)), files: uploads });
     setSaving(false);
     if (error) {
-      toast({ message: error === "EXCEPTION_COMMENT_REQUIRED" ? t.exceptionRequired : t.checklistSaveFailed, tone: "error" });
+      toast({ message: error === "OFFLINE" || isOffline() ? offlineSaveMessage(locale) : error === "EXCEPTION_COMMENT_REQUIRED" ? t.exceptionRequired : t.checklistSaveFailed, tone: "error" });
       return;
     }
     toast({ message: t.itemSaved, tone: "success" });
@@ -822,6 +833,7 @@ function ChecklistItemEditor({
 
 export function ChecklistDetailPage({ id }: { id: string }) {
   const t = useT();
+  const { locale } = useI18n();
   const toast = useToast();
   const { checklists, templates, users, canManage, ready, updateItem, reorderItems, completeChecklist } = useTasks();
   const [comment, setComment] = useState("");
@@ -850,7 +862,7 @@ export function ChecklistDetailPage({ id }: { id: string }) {
     const saved = await reorderItems(id, next);
     if (!saved) {
       setOrderIds(previous);
-      toast({ message: t.checklistSaveFailed, tone: "error" });
+      toast({ message: isOffline() ? offlineSaveMessage(locale) : t.checklistSaveFailed, tone: "error" });
     }
   }
 
@@ -859,7 +871,7 @@ export function ChecklistDetailPage({ id }: { id: string }) {
     const error = await completeChecklist(id, comment);
     setBusy(false);
     if (!error) return;
-    const message = error === "OPEN_ITEMS" ? t.resolveAllItems : error === "EXCEPTION_COMMENT_REQUIRED" ? t.exceptionRequired : t.checklistSaveFailed;
+    const message = error === "OFFLINE" || isOffline() ? offlineSaveMessage(locale) : error === "OPEN_ITEMS" ? t.resolveAllItems : error === "EXCEPTION_COMMENT_REQUIRED" ? t.exceptionRequired : t.checklistSaveFailed;
     toast({ message, tone: "error" });
   }
 

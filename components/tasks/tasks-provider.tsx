@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { useI18n } from "../i18n/i18n-provider";
 import { hotelLocalIso, readHotelTimeZone } from "../../lib/hotel/clock";
 import { periodicLastSevenDays } from "../../lib/tasks/periodic-week";
+import { isOffline } from "../../lib/pwa/offline";
 import {
   type HotelDept,
   type HotelUser,
@@ -136,6 +137,7 @@ export function TasksProvider({ children }: { children: ReactNode }) {
   useEffect(() => { void reload(); }, [reload]);
 
   const saveTask = useCallback(async (id: string | undefined, input: TaskInput) => {
+    if (isOffline()) return null;
     const form = new FormData();
     form.set("title", input.title);
     form.set("assignType", input.assignType);
@@ -156,6 +158,7 @@ export function TasksProvider({ children }: { children: ReactNode }) {
   }, [locale, reload]);
 
   const toggleTask = useCallback(async (id: string, attachments?: TaskAttachmentInput) => {
+    if (isOffline()) return false;
     let next: "open" | "done" = "done";
     setTasks((prev) => {
       const current = prev.find((item) => item.id === id);
@@ -182,6 +185,7 @@ export function TasksProvider({ children }: { children: ReactNode }) {
   }, [locale, reload]);
 
   const saveChecklist = useCallback(async (id: string | undefined, input: ChecklistInput) => {
+    if (isOffline()) return null;
     const form = new FormData();
     form.set("title", input.title);
     form.set("desc", input.desc);
@@ -213,6 +217,7 @@ export function TasksProvider({ children }: { children: ReactNode }) {
   }, [locale, reload]);
 
   const setChecklistStatus = useCallback(async (id: string, status: "active" | "archived") => {
+    if (isOffline()) return false;
     const res = await fetch(`/api/checklists/${id}?locale=${locale}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -223,6 +228,7 @@ export function TasksProvider({ children }: { children: ReactNode }) {
   }, [locale, reload]);
 
   const updateItem = useCallback(async (checklistId: string, itemId: string, input: ChecklistItemInput) => {
+    if (isOffline()) return "OFFLINE";
     const form = new FormData();
     form.set("itemId", itemId);
     form.set("state", input.state);
@@ -241,6 +247,7 @@ export function TasksProvider({ children }: { children: ReactNode }) {
   }, [locale, reload]);
 
   const reorderItems = useCallback(async (checklistId: string, itemIds: string[]) => {
+    if (isOffline()) return false;
     const res = await fetch(`/api/checklists/${checklistId}?locale=${locale}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -252,6 +259,7 @@ export function TasksProvider({ children }: { children: ReactNode }) {
   }, [locale, reload]);
 
   const completeChecklist = useCallback(async (id: string, comment: string) => {
+    if (isOffline()) return "OFFLINE";
     const res = await fetch(`/api/checklists/${id}?locale=${locale}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },

@@ -16,6 +16,7 @@ const copy = {
     thinking: "Suche in den Hoteldaten…",
     loading: "Unterhaltung wird geladen…",
     failed: "Die Antwort konnte nicht geladen werden.",
+    offline: "Sie sind offline. Diese Frage kann nicht gesendet werden.",
     manualsHello: "Ich beantworte Fragen aus euren Handbüchern. Frag zum Beispiel nach einem Ablauf oder einer Richtlinie.",
     recruitingHello: "Ich helfe mit Stellenanzeigen, Bewerbungen und Lebensläufen. Frag z. B. nach der Anzahl Bewerbungen oder nach der Erfahrung einer Person (mit Namen).",
     scheduleHello: "Ich sehe euren Dienstplan, Urlaub und Tauschanfragen. Frag z. B. wer diese Woche arbeitet, wo Lücken sind oder wie ihr Urlaub abdecken könnt.",
@@ -40,6 +41,7 @@ const copy = {
     thinking: "Searching hotel data…",
     loading: "Loading conversation…",
     failed: "The answer could not be loaded.",
+    offline: "You are offline. This question cannot be sent.",
     manualsHello: "I answer from your hotel manuals. Ask about a procedure or policy.",
     recruitingHello: "I help with job ads, applications, and CVs. Ask for application counts, or name a candidate to check experience.",
     scheduleHello: "I can see your roster, time off, and swap requests. Ask who works this week, where coverage is thin, or how to cover vacation.",
@@ -64,6 +66,7 @@ const copy = {
     thinking: "Cerco nei dati dell’hotel…",
     loading: "Caricamento conversazione…",
     failed: "Impossibile caricare la risposta.",
+    offline: "Sei offline. Questa domanda non può essere inviata.",
     manualsHello: "Rispondo usando i vostri manuali. Chiedi una procedura o una policy.",
     recruitingHello: "Aiuto con annunci, candidature e CV. Chiedi i numeri o indica un candidato per l’esperienza.",
     scheduleHello: "Vedo i turni, ferie e richieste di scambio. Chiedi chi lavora questa settimana, dove manca copertura o come coprire le ferie.",
@@ -168,6 +171,11 @@ export default function Page() {
     const text = input.trim();
     if (!text || busy || loadingThread) return;
     const time = now(locale);
+    if (!navigator.onLine) {
+      setInput("");
+      setMessages((current) => [...current, { side: "user", body: text, time }, { side: "ai", body: t.offline, time }]);
+      return;
+    }
     setInput("");
     setMessages((current) => [...current, { side: "user", body: text, time }]);
     setBusy(true);
@@ -178,9 +186,10 @@ export default function Page() {
         body: JSON.stringify({ assistant: assistantKey, message: text, locale }),
       });
       const data = await response.json();
-      setMessages((current) => [...current, { side: "ai", body: response.ok && typeof data.answer === "string" ? data.answer : t.failed, time: now(locale) }]);
+      const answer = response.ok && typeof data.answer === "string" ? data.answer : !navigator.onLine || response.status === 503 ? t.offline : t.failed;
+      setMessages((current) => [...current, { side: "ai", body: answer, time: now(locale) }]);
     } catch {
-      setMessages((current) => [...current, { side: "ai", body: t.failed, time: now(locale) }]);
+      setMessages((current) => [...current, { side: "ai", body: navigator.onLine ? t.failed : t.offline, time: now(locale) }]);
     } finally {
       setBusy(false);
     }

@@ -9,9 +9,11 @@ import { LanguageSwitcher } from "../i18n/language-switcher";
 import { aiApiSettingsMessages, moduleNavigationMessages, roleLevelNames, type Locale } from "../../lib/i18n/dictionaries";
 import { formatHotelLongDate, hotelLocalHour } from "../../lib/hotel/clock";
 import { forecastMessages } from "../../lib/i18n/forecast-messages";
+import { OfflineBanner } from "../pwa/offline-banner";
+import { clearOfflineReadCache, isOffline, rememberOfflineUser } from "../../lib/pwa/offline";
 
 type AppShellProps = { activeItem: string; children: ReactNode; pageTitle?: string };
-type ShellUser = { first_name: string; last_name: string; role: string; role_names?: Record<"en" | "de" | "it", string>; language: "EN" | "DE" | "IT"; hotel_name_en: string; hotel_name_de: string; hotel_name_it: string; time_zone?: string; hotel_language?: string; allowed_modules: string[]; ai_key_configured?: boolean; repairs_open?: number; tasks_open?: number };
+type ShellUser = { id?: string; first_name: string; last_name: string; role: string; role_names?: Record<"en" | "de" | "it", string>; language: "EN" | "DE" | "IT"; hotel_name_en: string; hotel_name_de: string; hotel_name_it: string; time_zone?: string; hotel_language?: string; allowed_modules: string[]; ai_key_configured?: boolean; repairs_open?: number; tasks_open?: number };
 
 const CACHE_KEY = "qf-shell-user";
 let memoryUser: ShellUser | null = null;
@@ -84,19 +86,25 @@ export function AppShell({ activeItem, children, pageTitle }: AppShellProps) {
       try {
         const response = await fetch("/api/me", { cache: "no-store" });
         if (!response.ok) {
+          if (response.status === 503 || isOffline()) {
+            if (!cancelled && !readCachedUser()) router.replace("/login");
+            return;
+          }
           writeCachedUser(null);
+          await clearOfflineReadCache();
           if (!cancelled) router.replace("/login");
           return;
         }
         let user = await response.json() as ShellUser;
         if (pendingLocale.current) user = { ...user, language: pendingLocale.current.toUpperCase() as ShellUser["language"] };
         writeCachedUser(user);
+        if (user.id) rememberOfflineUser(user.id);
         if (cancelled) return;
         setCurrentUser(user);
         const nextLocale = user.language.toLowerCase();
         if ((nextLocale === "en" || nextLocale === "de" || nextLocale === "it") && nextLocale !== localeRef.current) setLocale(nextLocale);
       } catch {
-        if (!cancelled) router.replace("/login");
+        if (!cancelled && !readCachedUser()) router.replace("/login");
       }
     }
     void loadUser();
@@ -215,6 +223,7 @@ export function AppShell({ activeItem, children, pageTitle }: AppShellProps) {
       await fetch("/api/logout", { method: "POST" });
     } finally {
       writeCachedUser(null);
+      await clearOfflineReadCache();
       router.replace("/login");
       router.refresh();
     }
@@ -259,6 +268,7 @@ export function AppShell({ activeItem, children, pageTitle }: AppShellProps) {
           <span className="shrink-0 text-[12px] font-bold text-amber-800">{aiApiSettingsMessages[locale].missingKeyAction} →</span>
         </button>
       ) : null}
+      <OfflineBanner pathname={pathname} />
       <header className="flex min-h-14 items-center gap-3 border-b border-[var(--qf-border)] bg-white px-4 lg:px-7"><div className="min-w-0"><p className="truncate text-[16px] font-bold">{pageTitle || greeting}</p><p className="text-[11px] text-[var(--qf-text-muted)] sm:hidden">{today}</p></div><p className="hidden text-[13px] text-[var(--qf-text-muted)] sm:block">{today}</p><div className="ml-auto flex items-center gap-2"><LanguageSwitcher iconOnly locale={locale} onLocaleChange={(next) => void changeLanguage(next)} /><button type="button" onClick={() => navigate("chat")} aria-label={moduleNavigation.chat} title={moduleNavigation.chat} className="flex h-11 w-11 shrink-0 cursor-pointer lg:h-9 lg:w-9 items-center justify-center rounded-lg border border-[var(--qf-border)] bg-white text-base transition hover:border-[var(--qf-accent)] hover:bg-[var(--qf-accent-soft)]">💬</button><NotificationDropdown /><button type="button" onClick={() => void logout()} disabled={loggingOut} aria-label={dictionary.common.logout} title={dictionary.common.logout} className="flex h-11 w-11 shrink-0 cursor-pointer lg:h-9 lg:w-9 items-center justify-center rounded-lg border border-[var(--qf-border)] bg-white text-[var(--qf-text-muted)] transition hover:border-red-300 hover:bg-red-50 hover:text-red-600 disabled:cursor-wait disabled:opacity-50"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px]" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 5H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4"/><path d="m15 8 4 4-4 4"/><path d="M19 12H9"/></svg></button></div></header>
       </div>
       {children}</div>

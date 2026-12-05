@@ -11,6 +11,7 @@ import { housekeepingMessages, housekeepingRefreshMessages, requestMessages, typ
 import { categories, extraJobs, rooms, type RoomStatus } from "../../lib/housekeeping/preview-data";
 import { housekeeperRoomStatuses, isHousekeeperRoomStatus } from "../../lib/housekeeping/room-access-policy";
 import { noServiceAfterSave } from "../../lib/housekeeping/room-flags";
+import { isOffline, offlineSaveMessage } from "../../lib/pwa/offline";
 
 export type HousekeepingView = "board"|"schedule"|"report"|"settings"|"category-form"|"room-form"|"extra-form"|"room-detail";
 const card="overflow-hidden rounded-[10px] border border-[var(--qf-border)] bg-white shadow-[var(--qf-shadow)]";
@@ -298,6 +299,7 @@ function ExtraForm({t}:{t:T}){return <FormShell title={t.extraJobs} t={t}><Field
 
 function RoomDetail({t,id}:{t:T;id:string}) {
   const {locale}=useI18n();
+  const toast=useToast();
   const [room,setRoom]=useState<RoomDetailData|null>(null);
   const [failed,setFailed]=useState(false);
   const [saving,setSaving]=useState(false);
@@ -319,6 +321,7 @@ function RoomDetail({t,id}:{t:T;id:string}) {
   async function save(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if(!room||saving)return;
+    if(isOffline()){toast({message:offlineSaveMessage(locale),tone:"error"});return}
     setSaving(true);
     try {
       const form=new FormData(event.currentTarget);
@@ -332,7 +335,7 @@ function RoomDetail({t,id}:{t:T;id:string}) {
       if(status)statePayload.status=status;
       if(room.canAdmin)statePayload.guestCleaningPreference=guestCleaningPreference;
       const response=await fetch(`/api/housekeeping/rooms/${room.id}/status`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(statePayload)});
-      if(!response.ok)return;
+      if(!response.ok){if(isOffline()||response.status===503)toast({message:offlineSaveMessage(locale),tone:"error"});return}
 
       let assignedCleanerId=room.assignedCleanerId;
       let assignedCleanerName=room.assignedCleanerName;
@@ -395,7 +398,7 @@ function RoomDetail({t,id}:{t:T;id:string}) {
 }
 function value(input:number|null|undefined){return input===null||input===undefined?"—":String(input)}
 function peopleSummary(locale:"en"|"de"|"it",adults:number|null,children:number|null){if(adults===null&&children===null)return "—";const adultCount=adults??0,childCount=children??0;if(locale==="de")return `${adultCount} Erw., ${childCount} Kinder`;if(locale==="it")return `${adultCount} ${adultCount===1?"adulto":"adulti"}, ${childCount} ${childCount===1?"bambino":"bambini"}`;return `${adultCount} ${adultCount===1?"adult":"adults"}, ${childCount} ${childCount===1?"child":"children"}`}
-function ChecklistSection({label,checks,roomId,type}:{label:string;checks:ChecklistItem[];roomId:string;type:"ROOM"|"ARRIVAL"}){const {locale}=useI18n();const [saving,setSaving]=useState<number|null>(null);async function change(item:ChecklistItem,checked:boolean,input:HTMLInputElement){setSaving(item.index);try{const response=await fetch(`/api/housekeeping/rooms/${roomId}/checks`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({type,index:item.index,checked})});if(!response.ok)input.checked=!checked}catch{input.checked=!checked}finally{setSaving(null)}}return <div className="border-t border-[var(--qf-border)] pt-4"><p className="mb-2 text-[11px] font-bold">{label}</p>{checks.length?<div className="space-y-2">{checks.map(item=><label key={`${type}-${item.index}`} className="flex items-center gap-2 text-[11.5px]"><input type="checkbox" defaultChecked={item.checked} disabled={saving===item.index} onChange={event=>void change(item,event.currentTarget.checked,event.currentTarget)}/>{item.label}</label>)}</div>:<p className="text-[11.5px] text-[var(--qf-text-muted)]">{housekeepingMessages[locale].none}</p>}</div>}
+function ChecklistSection({label,checks,roomId,type}:{label:string;checks:ChecklistItem[];roomId:string;type:"ROOM"|"ARRIVAL"}){const {locale}=useI18n();const toast=useToast();const [saving,setSaving]=useState<number|null>(null);async function change(item:ChecklistItem,checked:boolean,input:HTMLInputElement){if(isOffline()){input.checked=!checked;toast({message:offlineSaveMessage(locale),tone:"error"});return}setSaving(item.index);try{const response=await fetch(`/api/housekeeping/rooms/${roomId}/checks`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({type,index:item.index,checked})});if(!response.ok){input.checked=!checked;if(response.status===503)toast({message:offlineSaveMessage(locale),tone:"error"})}}catch{input.checked=!checked;if(isOffline())toast({message:offlineSaveMessage(locale),tone:"error"})}finally{setSaving(null)}}return <div className="border-t border-[var(--qf-border)] pt-4"><p className="mb-2 text-[11px] font-bold">{label}</p>{checks.length?<div className="space-y-2">{checks.map(item=><label key={`${type}-${item.index}`} className="flex items-center gap-2 text-[11.5px]"><input type="checkbox" defaultChecked={item.checked} disabled={saving===item.index} onChange={event=>void change(item,event.currentTarget.checked,event.currentTarget)}/>{item.label}</label>)}</div>:<p className="text-[11.5px] text-[var(--qf-text-muted)]">{housekeepingMessages[locale].none}</p>}</div>}
 function DetailCard({title,meta,rows}:{title:string;meta:string;rows:Array<[string,string]>}){return <section className={card}><Head action={<span className="text-[9px] font-bold text-[var(--qf-text-light)]">{meta}</span>}>{title}</Head><dl className="divide-y divide-[var(--qf-border)] px-4 text-[12px]">{rows.map(([label,rowValue])=><div key={label} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-3 py-2.5"><dt className="text-[var(--qf-text-muted)]">{label}</dt><dd className="break-words text-right font-medium">{rowValue}</dd></div>)}</dl></section>}
 
 function DepartureDetails({reservation,t}:{reservation:NonNullable<RoomDetailData["reservation"]>;t:T}) {

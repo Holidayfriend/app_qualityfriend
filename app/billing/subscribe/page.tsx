@@ -6,6 +6,7 @@ import { AuthShell } from "../../../components/auth/auth-shell";
 import { AuthCard } from "../../../components/auth/auth-card";
 import { Button } from "../../../components/ui/button";
 import { useI18n } from "../../../components/i18n/i18n-provider";
+import { clearOfflineReadCache } from "../../../lib/pwa/offline";
 
 type BillingData = { status: string; creationSource?: string; subscriptionId: string | null; nextBillingAt: string | null; canManage: boolean; clientId: string | null; environment: string; price: string; currency: string };
 type PaypalNamespace = { Buttons: (options: Record<string, unknown>) => { render: (element: HTMLElement) => Promise<void>; close?: () => void } };
@@ -107,7 +108,7 @@ export default function SubscribePage() {
     setBusy(false);
   }
 
-  async function logout() { await fetch("/api/logout", { method: "POST" }); router.replace("/login"); router.refresh(); }
+  async function logout() { await fetch("/api/logout", { method: "POST" }); await clearOfflineReadCache(); router.replace("/login"); router.refresh(); }
 
   return <AuthShell eyebrow={t.eyebrow} title={t.title} description={t.description} brandSubtitle={dictionary.common.brandSubtitle}>
     <AuthCard title={t.plan} subtitle={t.includes}>
