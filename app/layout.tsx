@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { I18nProvider } from "../components/i18n/i18n-provider";
+import { RegisterServiceWorker } from "../components/pwa/register-service-worker";
 import { ToastProvider } from "../components/ui/toast-provider";
 import { localeBootScript } from "../lib/i18n/locale";
 import { resolveRequestLocale } from "../lib/i18n/request-locale";
@@ -39,6 +40,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     <html lang={locale} data-locale-source={source} className="h-full antialiased">
       <body className="min-h-full">
         <script id="qualityfriend-locale-boot" dangerouslySetInnerHTML={{ __html: localeBootScript() }} />
+        <RegisterServiceWorker />
         <I18nProvider initialLocale={locale}><ToastProvider>{children}</ToastProvider></I18nProvider>
       </body>
     </html>
