@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ChatMessageType } from "../../app/generated/prisma/enums";
 import { prisma } from "../prisma";
+import { notifyChannelChat } from "./notify-push";
 
 export const chatAttachmentLimit = 25 * 1024 * 1024;
 
@@ -108,5 +109,15 @@ export async function createChannelMessage(input: {
     },
     select: messageSelect,
   });
-  return { message: serializeChannelMessage(message), status: 201 as const };
+  const serialized = serializeChannelMessage(message);
+  await notifyChannelChat({
+    hotelTenantId: input.hotelTenantId,
+    senderId: input.senderId,
+    teamId: input.teamId,
+    departmentId: input.departmentId,
+    text,
+    attachmentName: file?.name ?? null,
+    type: file?.type ?? "TEXT",
+  });
+  return { message: serialized, status: 201 as const };
 }

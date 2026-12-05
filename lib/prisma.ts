@@ -1,13 +1,14 @@
 import "server-only";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../app/generated/prisma/client";
+import { withNotificationPush } from "./pwa/notification-push";
 
 const globalForPrisma = globalThis as typeof globalThis & { qualityfriendPrisma?: PrismaClient };
 
 function createClient() {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error("DATABASE_URL is not configured.");
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+  return withNotificationPush(new PrismaClient({ adapter: new PrismaPg({ connectionString }) }));
 }
 
 function getPrisma() {

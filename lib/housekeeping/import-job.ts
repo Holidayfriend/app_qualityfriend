@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import type { HousekeepingImportJob } from "../jobs/queue";
-import { createNotification } from "../notifications/service";
+import { createNotification, deliverNotificationPush } from "../notifications/service";
 import { parseAsaXml } from "./xml-parser";
 import { readAsaFile } from "./asa-file";
 
@@ -111,14 +111,15 @@ export async function importHousekeeping(pool: Pool, data: HousekeepingImportJob
     [data.runId, data.hotelTenantId, checksum, parsed.read, created, updated, parsed.skipped]);
     await client.query("UPDATE hotel_import_sources SET last_successful_at=NOW(),updated_at=NOW() WHERE id=$1 AND hotel_tenant_id=$2", [data.sourceId, data.hotelTenantId]);
     await log(client, data, "SUCCEEDED", counts);
-    if (data.actorId !== null) await createNotification(client, { hotelTenantId: data.hotelTenantId, recipientId: data.actorId, eventKey: `housekeeping-import:${data.runId}`,
+    const draft = data.actorId !== null ? await createNotification(client, { hotelTenantId: data.hotelTenantId, recipientId: data.actorId, eventKey: `housekeeping-import:${data.runId}`,
       moduleKey: "housekeeping", icon: "housekeeping", destination: "/housekeeping", text: {
         en: { title: "Housekeeping import completed", body: `${created} reservations inserted, ${updated} updated; ${guests} guests imported. ${parsed.skipped} unsupported records skipped.` },
         de: { title: "Housekeeping-Import abgeschlossen", body: `${created} Reservierungen eingefügt, ${updated} aktualisiert; ${guests} Gäste importiert. ${parsed.skipped} nicht unterstützte Einträge übersprungen.` },
         it: { title: "Importazione Housekeeping completata", body: `${created} prenotazioni inserite, ${updated} aggiornate; ${guests} ospiti importati. ${parsed.skipped} record non supportati ignorati.` },
-      } });
+      } }) : null;
     signal?.throwIfAborted();
     await client.query("COMMIT");
+    deliverNotificationPush(draft);
     return counts;
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
@@ -153,12 +154,15 @@ export async function recordImportFailure(pool: Pool, data: HousekeepingImportJo
     [data.runId, data.hotelTenantId, final ? "FAILED" : "QUEUED", `${reason ?? "Import failed. Check the worker logs and configuration."}${final ? "" : " Retry pending."}`, final]);
     if (result.rowCount) {
       await log(client, data, final ? "FAILED" : "RETRY_PENDING", { reason: reason ?? "Worker failure or timeout" });
-      if (final && data.actorId !== null) await createNotification(client, { hotelTenantId: data.hotelTenantId, recipientId: data.actorId, eventKey: `housekeeping-import:${data.runId}`,
+      const draft = final && data.actorId !== null ? await createNotification(client, { hotelTenantId: data.hotelTenantId, recipientId: data.actorId, eventKey: `housekeeping-import:${data.runId}`,
         moduleKey: "housekeeping", icon: "housekeeping", destination: "/housekeeping", text: {
           en: { title: "Housekeeping import failed", body: "No import changes were saved. Check the XML file and hotel settings, then refresh again." },
           de: { title: "Housekeeping-Import fehlgeschlagen", body: "Keine Importänderungen gespeichert. XML-Datei und Hoteleinstellungen prüfen und erneut aktualisieren." },
           it: { title: "Importazione Housekeeping non riuscita", body: "Nessuna modifica importata salvata. Controlla il file XML e le impostazioni hotel, poi riprova." },
-        } });
+        } }) : null;
+      await client.query("COMMIT");
+      deliverNotificationPush(draft);
+      return;
     }
     await client.query("COMMIT");
   } catch (error) { await client.query("ROLLBACK"); throw error; }

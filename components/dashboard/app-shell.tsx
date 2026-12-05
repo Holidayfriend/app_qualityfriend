@@ -9,6 +9,7 @@ import { LanguageSwitcher } from "../i18n/language-switcher";
 import { aiApiSettingsMessages, moduleNavigationMessages, roleLevelNames, type Locale } from "../../lib/i18n/dictionaries";
 import { formatHotelLongDate, hotelLocalHour } from "../../lib/hotel/clock";
 import { forecastMessages } from "../../lib/i18n/forecast-messages";
+import { InstallPrompt } from "../pwa/install-prompt";
 import { NotificationOptIn } from "../pwa/notification-opt-in";
 import { OfflineBanner } from "../pwa/offline-banner";
 import { clearOfflineReadCache, isOffline, rememberOfflineUser } from "../../lib/pwa/offline";
@@ -257,7 +258,7 @@ export function AppShell({ activeItem, children, pageTitle }: AppShellProps) {
       {mobileNavigation.map(([id, icon, label]) => <button key={id} type="button" onClick={() => navigate(id)} className={`flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col items-center justify-center gap-0.5 overflow-hidden border-0 bg-transparent px-0 text-[8px] font-semibold ${!mobileMoreOpen && selectedItem === id ? "text-[var(--qf-accent)]" : "text-[var(--qf-text-light)]"}`}><span aria-hidden className="block text-center text-[19px] leading-none">{icon}</span><span className="block w-full whitespace-nowrap text-center leading-tight">{label}</span></button>)}
       <button type="button" onClick={() => setMobileMoreOpen(true)} className={`flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col items-center justify-center gap-0.5 overflow-hidden border-0 bg-transparent px-0 text-[8px] font-semibold ${mobileMoreOpen ? "text-[var(--qf-accent)]" : "text-[var(--qf-text-light)]"}`}><span aria-hidden className="block text-center text-[19px] leading-none">⋯</span><span className="block w-full whitespace-nowrap text-center leading-tight">{d.tiles.more}</span></button>
     </nav>
-    <div className="min-w-0 flex-1">
+    <div className="qf-main min-w-0 max-w-full flex-1">
       <div className="sticky top-0 z-30">
       {currentUser && currentUser.ai_key_configured === false && pathname !== "/settings/ai-keys" ? (
         <button
@@ -270,6 +271,7 @@ export function AppShell({ activeItem, children, pageTitle }: AppShellProps) {
         </button>
       ) : null}
       <OfflineBanner pathname={pathname} />
+      <InstallPrompt />
       <NotificationOptIn />
       <header className="flex min-h-14 items-center gap-3 border-b border-[var(--qf-border)] bg-white px-4 lg:px-7"><div className="min-w-0"><p className="truncate text-[16px] font-bold">{pageTitle || greeting}</p><p className="text-[11px] text-[var(--qf-text-muted)] sm:hidden">{today}</p></div><p className="hidden text-[13px] text-[var(--qf-text-muted)] sm:block">{today}</p><div className="ml-auto flex items-center gap-2"><LanguageSwitcher iconOnly locale={locale} onLocaleChange={(next) => void changeLanguage(next)} /><button type="button" onClick={() => navigate("chat")} aria-label={moduleNavigation.chat} title={moduleNavigation.chat} className="flex h-11 w-11 shrink-0 cursor-pointer lg:h-9 lg:w-9 items-center justify-center rounded-lg border border-[var(--qf-border)] bg-white text-base transition hover:border-[var(--qf-accent)] hover:bg-[var(--qf-accent-soft)]">💬</button><NotificationDropdown /><button type="button" onClick={() => void logout()} disabled={loggingOut} aria-label={dictionary.common.logout} title={dictionary.common.logout} className="flex h-11 w-11 shrink-0 cursor-pointer lg:h-9 lg:w-9 items-center justify-center rounded-lg border border-[var(--qf-border)] bg-white text-[var(--qf-text-muted)] transition hover:border-red-300 hover:bg-red-50 hover:text-red-600 disabled:cursor-wait disabled:opacity-50"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px]" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 5H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4"/><path d="m15 8 4 4-4 4"/><path d="M19 12H9"/></svg></button></div></header>
       </div>

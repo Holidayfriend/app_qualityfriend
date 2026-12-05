@@ -167,6 +167,35 @@ async function adoptUser(id) {
   try { await writeUserId(id); } catch { /* The window still clears this cache on logout. */ }
 }
 
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try { payload = event.data ? event.data.json() : {}; } catch { payload = {}; }
+  const title = typeof payload.title === "string" && payload.title ? payload.title : "QualityFriend";
+  const body = typeof payload.body === "string" ? payload.body : "";
+  const url = typeof payload.url === "string" && payload.url.startsWith("/") ? payload.url : "/dashboard";
+  event.waitUntil(self.registration.showNotification(title, {
+    body,
+    icon: "/icons/icon-192.png",
+    badge: "/icons/icon-192.png",
+    data: { url },
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = event.notification.data && typeof event.notification.data.url === "string" ? event.notification.data.url : "/dashboard";
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const open = windows.find((windowClient) => "focus" in windowClient);
+    if (open) {
+      await open.focus();
+      if ("navigate" in open) await open.navigate(url);
+      return;
+    }
+    await self.clients.openWindow(url);
+  })());
+});
+
 async function resetUser() {
   activeUserId = null;
   await caches.delete(READ_CACHE);

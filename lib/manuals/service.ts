@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { recordAuditLog } from "../audit/audit-service";
 import { prisma } from "../prisma";
+import { withoutNotificationPush } from "../pwa/send-push";
 import { dispatchManualIndex } from "./dispatch";
 import { ensureManualDeletedColumn } from "./ensure-deleted";
 import { deleteManualBlob, readManualBlob, saveManualBlob } from "./file-blob";
@@ -125,7 +126,7 @@ export async function ensureManualNotifications(user: { id: string; hotelTenantI
   const have = new Set(existing.map((item) => item.eventKey));
   const missing = documents.filter((document) => !have.has(`manuals:create:${document.id}`));
   if (!missing.length) return;
-  await prisma.notification.createMany({
+  await withoutNotificationPush(() => prisma.notification.createMany({
     skipDuplicates: true,
     data: missing.map((document) => manualNotificationData({
       hotelTenantId: user.hotelTenantId,
@@ -135,7 +136,7 @@ export async function ensureManualNotifications(user: { id: string; hotelTenantI
       author: `${document.createdBy.firstName} ${document.createdBy.lastName}`.trim(),
       departments: assignedDepartments(document),
     })),
-  });
+  }));
 }
 
 export async function listManuals(actor: ManualsActor, locale: string) {

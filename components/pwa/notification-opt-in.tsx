@@ -7,7 +7,7 @@ const copy = {
   en: {
     enable: "Turn on notifications",
     working: "Waiting for permission…",
-    on: "Notifications are on for this device. Alerts are not sent yet.",
+    on: "Notifications are on for this device.",
     denied: "Notifications are blocked. Allow them in the browser settings for this site.",
     ios: "On iPhone, open QualityFriend from the home screen icon, then turn on notifications.",
     failed: "This device could not be saved for notifications.",
@@ -15,7 +15,7 @@ const copy = {
   de: {
     enable: "Benachrichtigungen aktivieren",
     working: "Warte auf die Erlaubnis…",
-    on: "Benachrichtigungen sind für dieses Gerät an. Es wird noch nichts gesendet.",
+    on: "Benachrichtigungen sind für dieses Gerät an.",
     denied: "Benachrichtigungen sind blockiert. Erlauben Sie sie in den Browsereinstellungen für diese Seite.",
     ios: "Öffnen Sie QualityFriend auf dem iPhone über das Symbol auf dem Home-Bildschirm und aktivieren Sie dann die Benachrichtigungen.",
     failed: "Dieses Gerät konnte nicht für Benachrichtigungen gespeichert werden.",
@@ -23,7 +23,7 @@ const copy = {
   it: {
     enable: "Attiva le notifiche",
     working: "In attesa del permesso…",
-    on: "Le notifiche sono attive su questo dispositivo. Non viene ancora inviato nulla.",
+    on: "Le notifiche sono attive su questo dispositivo.",
     denied: "Le notifiche sono bloccate. Consentile nelle impostazioni del browser per questo sito.",
     ios: "Su iPhone, apri QualityFriend dall’icona nella schermata Home, poi attiva le notifiche.",
     failed: "Impossibile salvare questo dispositivo per le notifiche.",
