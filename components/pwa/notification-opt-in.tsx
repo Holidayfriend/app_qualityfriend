@@ -74,11 +74,11 @@ export function NotificationOptIn() {
       .then(async (result) => {
         if (cancelled || !result?.publicKey) return;
         setPublicKey(result.publicKey);
-        const registration = await navigator.serviceWorker.ready;
+        setStatus("ready");
+        const registration = await navigator.serviceWorker.getRegistration("/");
+        if (!registration || cancelled) return;
         const existing = await registration.pushManager.getSubscription();
-        if (cancelled) return;
-        if (existing && result.subscribed) setStatus("on");
-        else setStatus("ready");
+        if (!cancelled && existing && result.subscribed) setStatus("on");
       })
       .catch(() => undefined);
     return () => { cancelled = true; };
@@ -93,7 +93,7 @@ export function NotificationOptIn() {
         setStatus(permission === "denied" ? "denied" : "ready");
         return;
       }
-      const registration = await navigator.serviceWorker.ready;
+      const registration = await navigator.serviceWorker.getRegistration("/") ?? await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
       const subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(publicKey),

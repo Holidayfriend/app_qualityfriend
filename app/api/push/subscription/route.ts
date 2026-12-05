@@ -1,6 +1,7 @@
 import { prisma } from "../../../../lib/prisma";
 import { getSessionUserId } from "../../../../lib/auth/session";
 import { hasTrustedOrigin } from "../../../../lib/security/request-origin";
+import { vapidPublicKey } from "../../../../lib/pwa/vapid-public";
 
 async function currentUser() {
   const id = await getSessionUserId();
@@ -12,7 +13,7 @@ async function currentUser() {
 }
 
 function publicKey() {
-  const value = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim();
+  const value = (process.env.VAPID_PUBLIC_KEY || process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || vapidPublicKey).trim();
   return value && value !== "replace_with_vapid_public_key" ? value : null;
 }
 
@@ -34,8 +35,13 @@ export async function GET() {
   if (!user) return Response.json({ error: "UNAUTHENTICATED" }, { status: 401 });
   const key = publicKey();
   if (!key) return Response.json({ error: "NOT_CONFIGURED" }, { status: 503 });
-  const count = await prisma.pushSubscription.count({ where: { hotelTenantId: user.hotelTenantId, userId: user.id } });
-  return Response.json({ publicKey: key, subscribed: count > 0 });
+  let subscribed = false;
+  try {
+    subscribed = (await prisma.pushSubscription.count({ where: { hotelTenantId: user.hotelTenantId, userId: user.id } })) > 0;
+  } catch (error) {
+    console.error("Push subscription lookup failed", error);
+  }
+  return Response.json({ publicKey: key, subscribed });
 }
 
 export async function POST(request: Request) {

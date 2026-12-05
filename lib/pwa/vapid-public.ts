@@ -1,0 +1,1 @@
+export const vapidPublicKey = "BHvLzc6qiDa3AoLbVDJEDtaEdpp-4l9fRFO6fSZe5ty_ZEB3Ht-tY5_HrbQCUcf662XdmwUNCrqi7C2DREOgOxM";
