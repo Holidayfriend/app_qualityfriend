@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { I18nProvider } from "../components/i18n/i18n-provider";
 import { ToastProvider } from "../components/ui/toast-provider";
 import { localeBootScript } from "../lib/i18n/locale";
@@ -8,6 +8,29 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "QualityFriend",
   description: "Hotel Operations, einfach organisiert.",
+  applicationName: "QualityFriend",
+  appleWebApp: {
+    capable: true,
+    title: "QualityFriend",
+    statusBarStyle: "default",
+  },
+  icons: {
+    icon: [
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
+  other: {
+    "apple-mobile-web-app-capable": "yes",
+  },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#1c2233",
 };
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
