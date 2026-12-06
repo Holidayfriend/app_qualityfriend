@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { awayUserIds, coverageGaps } from "../lib/housekeeping/away-staff";
-import { addIsoDays, cleaningPlan, expectedCleaningFlags, linenDueToday, permanentCleaner, preferenceOnWorkDate, workDateOrToday } from "../lib/housekeeping/daily-plan";
+import { addIsoDays, carryOverDecision, cleaningPlan, expectedCleaningFlags, linenDueToday, permanentCleaner, preferenceOnWorkDate, workDateOrToday } from "../lib/housekeeping/daily-plan";
 import { isActiveHousekeeper } from "../lib/housekeeping/active-housekeepers";
 
 const base = { arrival_date: "2026-09-14", departure_date: "2026-10-14", normal_minutes: 40, express_minutes: 20, departure_minutes: 50, cleaning_weekdays: [] as number[], linen_weekdays: [] as number[], cleaning_frequency: "EVERY_SECOND_DAY", linen_frequency: "WEEKLY" };
@@ -113,6 +113,20 @@ test("skipped service never shifts the arrival-based rhythm or catches up", () =
   assert.equal(linenDueToday({ ...base, guest_cleaning_preference: "NONE" }, date(7)), false);
   assert.equal(linenDueToday(base, date(8)), false);
   assert.equal(linenDueToday(base, date(14)), true);
+});
+
+test("unfinished departures carry forward until clean or inspected", () => {
+  const yesterday = { enabled: true, cleanliness: "DIRTY", previousDepartureDate: "2026-12-05", workDate: "2026-12-06", todayArrival: null, todayDeparture: null };
+  assert.deepEqual(carryOverDecision(yesterday), { carry: true, pinToTop: false });
+  assert.deepEqual(carryOverDecision({ ...yesterday, cleanliness: "CLEANING" }), { carry: true, pinToTop: false });
+  assert.deepEqual(carryOverDecision({ ...yesterday, cleanliness: "UNKNOWN" }), { carry: true, pinToTop: false });
+  assert.deepEqual(carryOverDecision({ ...yesterday, cleanliness: "CLEAN" }), { carry: false, pinToTop: false });
+  assert.deepEqual(carryOverDecision({ ...yesterday, cleanliness: "INSPECTED" }), { carry: false, pinToTop: false });
+  assert.deepEqual(carryOverDecision({ ...yesterday, enabled: false }), { carry: false, pinToTop: false });
+  assert.deepEqual(carryOverDecision({ ...yesterday, todayArrival: "2026-12-06", todayDeparture: "2026-12-09" }), { carry: true, pinToTop: true });
+  assert.deepEqual(carryOverDecision({ ...yesterday, todayArrival: "2026-12-04", todayDeparture: "2026-12-09" }), { carry: false, pinToTop: false });
+  assert.deepEqual(carryOverDecision({ ...yesterday, todayArrival: "2026-12-04", todayDeparture: "2026-12-06" }), { carry: false, pinToTop: false });
+  assert.deepEqual(carryOverDecision({ ...yesterday, previousDepartureDate: "2026-12-06" }), { carry: false, pinToTop: false });
 });
 
 test("outside the stay there is no service", () => {

@@ -109,7 +109,7 @@ async function collectFacts(prisma: PrismaClient, hotelTenantId: string, date: s
     }),
     prisma.housekeepingRoomAssignment.findMany({
       where: { hotelTenantId, workDate: day, room: { isActive: true, archivedAt: null } },
-      select: { roomId: true, assignedToId: true, plannedMinutes: true, completedAt: true, reservationStayId: true },
+      select: { roomId: true, assignedToId: true, plannedMinutes: true, completedAt: true, reservationStayId: true, carriedOver: true, cleaningType: true, room: { select: { number: true, floor: { select: { nameEn: true, code: true } } } } },
     }),
     prisma.housekeepingExtraJobAssignment.findMany({
       where: { hotelTenantId, workDate: day },
@@ -141,15 +141,18 @@ async function collectFacts(prisma: PrismaClient, hotelTenantId: string, date: s
     }, date);
     const state = stateByRoom.get(stay.roomId);
     const assignment = assignmentByRoom.get(stay.roomId);
+    const carriedOver = Boolean(assignment?.carriedOver);
     const guests = stay.reservationGuestRecords;
     return {
-      stayId: stay.id,
+      stayId: carriedOver && assignment?.reservationStayId ? assignment.reservationStayId : stay.id,
       roomId: stay.roomId,
       number: stay.room.number,
       floor: stay.room.floor?.nameEn || stay.room.floor?.code || "",
-      kind: stayKind(arrival, departure, date),
-      minutes: plan.minutes,
-      cleaningType: plan.type,
+      kind: carriedOver ? "departure" as const : stayKind(arrival, departure, date),
+      minutes: carriedOver ? assignment!.plannedMinutes : plan.minutes,
+      cleaningType: carriedOver ? "DEPARTURE" as const : plan.type,
+      carriedOver,
+      arrivalToday: arrival === date,
       note: (stay.serviceRemarks || "").slice(0, 220) || null,
       fromRoom: stay.sourceFromRoomNumber,
       toRoom: stay.sourceToRoomNumber,
@@ -164,6 +167,36 @@ async function collectFacts(prisma: PrismaClient, hotelTenantId: string, date: s
       completed: Boolean(assignment?.completedAt),
     };
   }).filter((room) => room.cleaningType !== "NONE");
+  const seenRooms = new Set(rooms.map((room) => room.roomId));
+  for (const assignment of assignments) {
+    if (!assignment.carriedOver || !assignment.reservationStayId || seenRooms.has(assignment.roomId)) continue;
+    const state = stateByRoom.get(assignment.roomId);
+    seenRooms.add(assignment.roomId);
+    rooms.push({
+      stayId: assignment.reservationStayId,
+      roomId: assignment.roomId,
+      number: assignment.room.number,
+      floor: assignment.room.floor?.nameEn || assignment.room.floor?.code || "",
+      kind: "departure",
+      minutes: assignment.plannedMinutes,
+      cleaningType: "DEPARTURE",
+      carriedOver: true,
+      arrivalToday: false,
+      note: null,
+      fromRoom: null,
+      toRoom: null,
+      vip: false,
+      birthdayToday: [],
+      guests: [],
+      dnd: state?.doNotDisturb ?? false,
+      noService: state?.noService ?? false,
+      breakfastInRoom: state?.breakfastInRoom ?? false,
+      cleanliness: state?.cleanliness ?? "UNKNOWN",
+      assignedToId: assignment.assignedToId && !away.has(assignment.assignedToId) ? assignment.assignedToId : null,
+      completed: Boolean(assignment.completedAt),
+    });
+  }
+  rooms.sort((a, b) => Number(b.carriedOver && b.arrivalToday) - Number(a.carriedOver && a.arrivalToday));
   const nearby = (target: string) => stays.filter((stay) => dateOnly(stay.arrivalDate) === target || dateOnly(stay.departureDate) === target).slice(0, 40).map((stay) => ({
     room: stay.room.number,
     arrival: dateOnly(stay.arrivalDate),
@@ -234,7 +267,9 @@ function fallbackPlan(facts: Awaited<ReturnType<typeof collectFacts>>): Plan {
   if (!employees.length) return { rooms: [], extras: [] };
   const rooms: Plan["rooms"] = [];
   const load = employees.map((employee) => employee.assignedMinutes);
-  for (const room of facts.rooms.filter((item) => !item.noService && !item.completed && !item.assignedToId)) {
+  const openRooms = facts.rooms.filter((item) => !item.noService && !item.completed && !item.assignedToId)
+    .sort((a, b) => Number(b.carriedOver && b.arrivalToday) - Number(a.carriedOver && a.arrivalToday));
+  for (const room of openRooms) {
     let index = 0;
     for (let i = 1; i < load.length; i++) if (load[i] < load[index]) index = i;
     rooms.push({ roomId: room.roomId, employeeId: employees[index].id });
@@ -299,6 +334,7 @@ export async function runHousekeepingAiAllocation(prisma: PrismaClient, hotelTen
 Rules:
 - Only use employee ids from employees.
 - Only assign rooms from rooms; skip noService and completed.
+- Rooms with carriedOver true are unfinished departure cleans. Their minutes are departure minutes. Assign every one. If arrivalToday is also true, assign that room before the others.
 - Keep existing assignedToId unless the load is very uneven or a VIP/birthday/departure needs a stronger cleaner.
 - Balance toward 480 minutes.
 - Use weather, VIP, birthdays, reservation notes, yesterday and tomorrow arrivals/departures, DND, breakfast-in-room, and room moves (fromRoom/toRoom) to decide extras.

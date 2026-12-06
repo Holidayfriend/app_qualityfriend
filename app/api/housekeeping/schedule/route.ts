@@ -42,8 +42,14 @@ export async function GET(request: Request) {
   const [eligibleUsers, rooms, extras, roomAssignments, extraAssignments, away] = await Promise.all([
     housekeepingUsers(user.hotelTenantId),
     prisma.room.findMany({
-      where: { hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null, reservationRoomStayRecords: { some: { arrivalDate: { lte: day }, departureDate: { gte: day }, reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } } } } },
-      orderBy: { number: "asc" }, select: { id: true, number: true, category: { select: { normalMinutes: true } }, floor: { select: { id: true, code: true, nameEn: true, nameDe: true, nameIt: true, sortOrder: true } } },
+      where: { hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null, OR: [
+        { reservationRoomStayRecords: { some: { arrivalDate: { lte: day }, departureDate: { gte: day }, reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } } } } },
+        { housekeepingScheduleAssignmentRecords: { some: { workDate: day, carriedOver: true } } },
+      ] },
+      orderBy: { number: "asc" }, select: { id: true, number: true, category: { select: { normalMinutes: true } }, floor: { select: { id: true, code: true, nameEn: true, nameDe: true, nameIt: true, sortOrder: true } },
+        housekeepingScheduleAssignmentRecords: { where: { workDate: day }, take: 1, select: { carriedOver: true, plannedMinutes: true, cleaningType: true } },
+        reservationRoomStayRecords: { where: { arrivalDate: day, departureDate: { gte: day }, reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } } }, take: 1, select: { id: true } },
+      },
     }),
     prisma.extraJob.findMany({ where: { hotelTenantId: user.hotelTenantId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
     prisma.$queryRaw<AssignmentRow[]>`SELECT a.id,a.assigned_to_id,a.room_id AS item_id,a.planned_minutes,a.completed_at FROM housekeeping_room_assignments a JOIN rooms r ON r.id=a.room_id AND r.hotel_tenant_id=a.hotel_tenant_id WHERE a.hotel_tenant_id=${user.hotelTenantId}::uuid AND a.work_date=${date}::date AND r.is_active=true AND r.archived_at IS NULL`,
@@ -63,7 +69,10 @@ export async function GET(request: Request) {
   });
   return Response.json({ date, timeZone, employees: employeeWorkload,
     floors: [...new Map(rooms.filter((room) => room.floor).map((room) => [room.floor!.id, room.floor!])).values()].sort((a, b) => a.sortOrder - b.sortOrder).map((floor) => ({ id: floor.id, code: floor.code, name: (activeLocale === "de" ? floor.nameDe || floor.nameEn : activeLocale === "it" ? floor.nameIt || floor.nameEn : floor.nameEn) || floor.code,
-      rooms: rooms.filter((room) => room.floor?.id === floor.id).map((room) => ({ id: room.id, number: room.number, plannedMinutes: room.category?.normalMinutes ?? 0, assignedToId: visibleRoomAssignments.find((assignment) => assignment.item_id === room.id)?.assigned_to_id ?? null })) })),
+      rooms: rooms.filter((room) => room.floor?.id === floor.id).map((room) => {
+        const todayAssignment = room.housekeepingScheduleAssignmentRecords[0];
+        return { id: room.id, number: room.number, plannedMinutes: todayAssignment?.plannedMinutes ?? room.category?.normalMinutes ?? 0, carriedOver: Boolean(todayAssignment?.carriedOver), arrival: room.reservationRoomStayRecords.length > 0, assignedToId: visibleRoomAssignments.find((assignment) => assignment.item_id === room.id)?.assigned_to_id ?? null };
+      }).sort((a, b) => (a.carriedOver && a.arrival ? 0 : 1) - (b.carriedOver && b.arrival ? 0 : 1) || a.number.localeCompare(b.number, undefined, { numeric: true })) })),
     extras: extras.map((extra) => ({ id: extra.id, description: extraJobDescription(extra, activeLocale), minutes: extra.minutes, assignedToIds: visibleExtraAssignments.filter((assignment) => assignment.item_id === extra.id).map((assignment) => assignment.assigned_to_id) })),
   }, { headers: { "Cache-Control": "no-store" } });
 }
@@ -83,15 +92,19 @@ export async function PUT(request: Request) {
   const day = asDate(date);
   try {
     if (itemType === "room") {
-      const room = await prisma.room.findFirst({ where: { id: itemId, hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null }, select: { id: true, roomOperationalStateRecords: { take: 1, select: { guestCleaningPreference: true } }, category: { select: { normalMinutes: true, expressMinutes: true, departureMinutes: true, cleaningFrequency: true, cleaningWeekdays: true } }, reservationRoomStayRecords: { where: { arrivalDate: { lte: day }, departureDate: { gte: day }, reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } } }, orderBy: { arrivalDate: "desc" }, select: { id: true, arrivalDate: true, departureDate: true } } } });
+      const room = await prisma.room.findFirst({ where: { id: itemId, hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null }, select: { id: true, roomOperationalStateRecords: { take: 1, select: { guestCleaningPreference: true } }, category: { select: { normalMinutes: true, expressMinutes: true, departureMinutes: true, cleaningFrequency: true, cleaningWeekdays: true } }, housekeepingScheduleAssignmentRecords: { where: { workDate: day, carriedOver: true }, take: 1, select: { reservationStayId: true, plannedMinutes: true } }, reservationRoomStayRecords: { where: { arrivalDate: { lte: day }, departureDate: { gte: day }, reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } } }, orderBy: { arrivalDate: "desc" }, select: { id: true, arrivalDate: true, departureDate: true } } } });
       const stay = room?.reservationRoomStayRecords.find(stay => stay.departureDate.getTime() === day.getTime()) ?? room?.reservationRoomStayRecords[0];
-      if (!room || !stay) return Response.json({ error: "INVALID_ASSIGNMENT_ITEM" }, { status: 400 });
+      const carried = room?.housekeepingScheduleAssignmentRecords[0];
+      if (!room || (!stay && !carried?.reservationStayId)) return Response.json({ error: "INVALID_ASSIGNMENT_ITEM" }, { status: 400 });
       const category = room.category;
-      const plan = cleaningPlan({ guest_cleaning_preference: room.roomOperationalStateRecords[0]?.guestCleaningPreference, arrival_date: stay.arrivalDate.toISOString().slice(0, 10), departure_date: stay.departureDate.toISOString().slice(0, 10), normal_minutes: category?.normalMinutes ?? null, express_minutes: category?.expressMinutes ?? null, departure_minutes: category?.departureMinutes ?? null, cleaning_frequency: category?.cleaningFrequency ?? null, cleaning_weekdays: category?.cleaningWeekdays ?? [] }, date);
+      const plan = carried
+        ? { type: "DEPARTURE" as const, minutes: carried.plannedMinutes }
+        : cleaningPlan({ guest_cleaning_preference: room.roomOperationalStateRecords[0]?.guestCleaningPreference, arrival_date: stay!.arrivalDate.toISOString().slice(0, 10), departure_date: stay!.departureDate.toISOString().slice(0, 10), normal_minutes: category?.normalMinutes ?? null, express_minutes: category?.expressMinutes ?? null, departure_minutes: category?.departureMinutes ?? null, cleaning_frequency: category?.cleaningFrequency ?? null, cleaning_weekdays: category?.cleaningWeekdays ?? [] }, date);
+      const stayId = carried?.reservationStayId ?? stay!.id;
       await prisma.$transaction(async (tx) => {
         if (body.assigned) {
           if (mode === "PERMANENT") await tx.$executeRaw`INSERT INTO housekeeping_permanent_room_assignments (id,hotel_tenant_id,room_id,assigned_to_id,updated_at) VALUES (${crypto.randomUUID()}::uuid,${user.hotelTenantId}::uuid,${itemId}::uuid,${employeeId}::uuid,NOW()) ON CONFLICT (hotel_tenant_id,room_id) DO UPDATE SET assigned_to_id=EXCLUDED.assigned_to_id,updated_at=NOW()`;
-          await tx.$executeRaw`INSERT INTO housekeeping_room_assignments (id,hotel_tenant_id,work_date,room_id,assigned_to_id,reservation_stay_id,cleaning_type,assignment_origin,planned_minutes,updated_at) VALUES (${crypto.randomUUID()}::uuid,${user.hotelTenantId}::uuid,${date}::date,${itemId}::uuid,${employeeId}::uuid,${stay.id}::uuid,${plan.type}::"HousekeepingCleaningType",${mode}::"HousekeepingAssignmentOrigin",${plan.minutes},NOW()) ON CONFLICT (hotel_tenant_id,work_date,room_id) DO UPDATE SET assigned_to_id=EXCLUDED.assigned_to_id,assignment_origin=EXCLUDED.assignment_origin,reservation_stay_id=EXCLUDED.reservation_stay_id,cleaning_type=EXCLUDED.cleaning_type,planned_minutes=EXCLUDED.planned_minutes,updated_at=NOW()`;
+          await tx.$executeRaw`INSERT INTO housekeeping_room_assignments (id,hotel_tenant_id,work_date,room_id,assigned_to_id,reservation_stay_id,cleaning_type,assignment_origin,planned_minutes,updated_at) VALUES (${crypto.randomUUID()}::uuid,${user.hotelTenantId}::uuid,${date}::date,${itemId}::uuid,${employeeId}::uuid,${stayId}::uuid,${plan.type}::"HousekeepingCleaningType",${mode}::"HousekeepingAssignmentOrigin",${plan.minutes},NOW()) ON CONFLICT (hotel_tenant_id,work_date,room_id) DO UPDATE SET assigned_to_id=EXCLUDED.assigned_to_id,assignment_origin=EXCLUDED.assignment_origin,reservation_stay_id=EXCLUDED.reservation_stay_id,cleaning_type=EXCLUDED.cleaning_type,planned_minutes=EXCLUDED.planned_minutes,updated_at=NOW()`;
         } else {
           if (mode === "PERMANENT") await tx.$executeRaw`DELETE FROM housekeeping_permanent_room_assignments WHERE hotel_tenant_id=${user.hotelTenantId}::uuid AND room_id=${itemId}::uuid AND assigned_to_id=${employeeId}::uuid`;
           await tx.$executeRaw`UPDATE housekeeping_room_assignments SET assigned_to_id=NULL,assignment_origin='TODAY_ONLY',updated_at=NOW() WHERE hotel_tenant_id=${user.hotelTenantId}::uuid AND work_date=${date}::date AND room_id=${itemId}::uuid AND assigned_to_id=${employeeId}::uuid AND completed_at IS NULL`;

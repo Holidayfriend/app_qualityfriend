@@ -140,14 +140,17 @@ export async function GET(request: Request) {
       where: { hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null },
       orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
       select: { id: true, code: true, nameEn: true, nameDe: true, nameIt: true, roomRecords: {
-        where: { isActive: true, archivedAt: null, reservationRoomStayRecords: { some: {
-          arrivalDate: { lte: day }, departureDate: { gte: day },
-          reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } },
-        } } }, orderBy: { number: "asc" }, select: {
+        where: { isActive: true, archivedAt: null, OR: [
+          { reservationRoomStayRecords: { some: {
+            arrivalDate: { lte: day }, departureDate: { gte: day },
+            reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } },
+          } } },
+          { housekeepingScheduleAssignmentRecords: { some: { workDate: day, carriedOver: true } } },
+        ] }, orderBy: { number: "asc" }, select: {
           id: true, number: true,
           roomOperationalStateRecords: { take: 1, select: { cleanliness: true, breakfastInRoom: true, doNotDisturb: true, noService: true, isExpress: true, linenChange: true, guestCleaningPreference: true } },
           category: { select: { normalMinutes: true, expressMinutes: true, departureMinutes: true, cleaningFrequency: true, cleaningWeekdays: true, linenFrequency: true, linenWeekdays: true } },
-          housekeepingScheduleAssignmentRecords: { where: { workDate: day }, take: 1, select: { cleaningType: true, assignedToId: true, completedAt: true, assignedTo: { select: { firstName: true, lastName: true } } } },
+          housekeepingScheduleAssignmentRecords: { where: { workDate: day }, take: 1, select: { cleaningType: true, carriedOver: true, assignedToId: true, completedAt: true, assignedTo: { select: { firstName: true, lastName: true } } } },
           reservationRoomStayRecords: { where: {
             arrivalDate: { lte: day }, departureDate: { gte: day },
             reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } },
@@ -193,7 +196,7 @@ export async function GET(request: Request) {
         const activeAssignee = assignment?.assignedToId && housekeepers.has(assignment.assignedToId) && !away.has(assignment.assignedToId) ? assignment.assignedTo : null;
         const expected = expectedFlagsForStay(room, departureStay ?? primaryStay, date);
         const liveStatus = state?.noService ? "noCleaningDesired" as const : ({ UNKNOWN: "unassigned", DIRTY: "dirty", CLEANING: "cleaning", CLEAN: "clean", INSPECTED: "inspected" } as const)[state?.cleanliness ?? "UNKNOWN"];
-        const status = isToday ? liveStatus : assignment?.completedAt ? "clean" as const : expected.noService || expected.type === "NONE" ? "noCleaningDesired" as const : "dirty" as const;
+        const status = isToday ? liveStatus : assignment?.completedAt ? "clean" as const : assignment?.carriedOver || !(expected.noService || expected.type === "NONE") ? "dirty" as const : "noCleaningDesired" as const;
         const isExpress = isToday ? Boolean(state?.isExpress) || assignment?.cleaningType === "EXPRESS" : expected.isExpress;
         return { id: room.id, number: room.number, status, isExpress,
           assignedUserName: activeAssignee ? `${activeAssignee.firstName} ${activeAssignee.lastName}`.trim() || null : null,
@@ -210,8 +213,9 @@ export async function GET(request: Request) {
           hasReservationNote: Boolean(primaryStay?.serviceRemarks?.trim()),
           arrivalGuestNames: arrivalStay?.reservationGuestRecords.map((guest) => guest.name) ?? [],
           departureGuestNames: departureStay?.reservationGuestRecords.map((guest) => guest.name) ?? [],
+          carriedOver: Boolean(assignment?.carriedOver),
         };
-      }),
+      }).sort((a, b) => (a.carriedOver && a.arrival ? 0 : 1) - (b.carriedOver && b.arrival ? 0 : 1) || a.number.localeCompare(b.number, undefined, { numeric: true })),
     })) }, { headers: { "Cache-Control": "no-store" } });
   }
   if (new URL(request.url).searchParams.get("form") === "1") {

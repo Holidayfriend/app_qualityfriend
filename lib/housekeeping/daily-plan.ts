@@ -99,11 +99,125 @@ export function permanentCleaner(assignedToId: string | null, activeIds: Readonl
   };
 }
 
+// A past departure that is still not clean or inspected comes back as a departure clean.
+// A guest already in the house keeps the normal stay rhythm. An arrival on the same day is pinned to the top.
+export function carryOverDecision(input: {
+  enabled: boolean;
+  cleanliness: string | null;
+  previousDepartureDate: string | null;
+  workDate: string;
+  todayArrival: string | null;
+  todayDeparture: string | null;
+}) {
+  const none = { carry: false, pinToTop: false } as const;
+  if (!input.enabled) return none;
+  const previous = input.previousDepartureDate?.slice(0, 10) ?? "";
+  if (!previous || previous >= input.workDate) return none;
+  const cleanliness = input.cleanliness ?? "UNKNOWN";
+  if (cleanliness === "CLEAN" || cleanliness === "INSPECTED") return none;
+  const arrivedBefore = Boolean(input.todayArrival && input.todayArrival < input.workDate);
+  const stillInHouse = Boolean(input.todayDeparture && input.todayDeparture > input.workDate);
+  if (arrivedBefore && stillInHouse) return none;
+  if (input.todayDeparture === input.workDate && arrivedBefore) return none;
+  return { carry: true, pinToTop: input.todayArrival === input.workDate } as const;
+}
+
 // The dropdown belongs to the current stay. Departure day puts it back to Daily for the next guest.
 // A same-day arrival does not keep the leaving guest's value; the stay query already picks the departure.
 export function preferenceOnWorkDate(preference: string | null | undefined, departureDate: string, workDate: string) {
   if (workDate === departureDate) return "DAILY";
   return preference ?? "DAILY";
+}
+
+type CarryRow = { stay_id: string; room_id: string; departure_date: string; minutes: number; cleanliness: string | null; assigned_to_id: string | null };
+
+// Keep leftover departure cleans that ASA no longer lists. Do not change cleanliness: dirty stays dirty, cleaning stays cleaning.
+async function applyUnfinishedDepartureCarry(
+  tx: Prisma.TransactionClient,
+  hotelTenantId: string,
+  workDate: string,
+  stays: StayRow[],
+  housekeepers: ReadonlySet<string>,
+  away: ReadonlySet<string>,
+  enabled: boolean,
+  countedRooms: ReadonlySet<string>,
+) {
+  const todayByRoom = new Map(stays.map((stay) => [stay.room_id, stay]));
+  const keep: string[] = [];
+  let added = 0;
+  if (enabled) {
+    const rows = await tx.$queryRaw<CarryRow[]>`
+      SELECT DISTINCT ON (s.room_id)
+        s.id AS stay_id, s.room_id, s.departure_date::text AS departure_date,
+        COALESCE(c.departure_minutes, c.normal_minutes, 0) AS minutes,
+        COALESCE(o.cleanliness::text, 'UNKNOWN') AS cleanliness,
+        p.assigned_to_id
+      FROM reservation_room_stays s
+      JOIN reservations v ON v.id=s.reservation_id AND v.hotel_tenant_id=s.hotel_tenant_id
+      JOIN rooms r ON r.id=s.room_id AND r.hotel_tenant_id=s.hotel_tenant_id
+      LEFT JOIN room_categories c ON c.id=r.category_id AND c.hotel_tenant_id=r.hotel_tenant_id
+      LEFT JOIN room_operational_states o ON o.room_id=r.id AND o.hotel_tenant_id=r.hotel_tenant_id
+      LEFT JOIN housekeeping_permanent_room_assignments p ON p.room_id=r.id AND p.hotel_tenant_id=r.hotel_tenant_id
+      WHERE s.hotel_tenant_id=${hotelTenantId}::uuid
+        AND s.departure_date < ${workDate}::date
+        AND v.status NOT IN ('CANCELLED','NO_SHOW')
+        AND r.is_active=true AND r.archived_at IS NULL
+        AND COALESCE(o.cleanliness::text, 'UNKNOWN') NOT IN ('CLEAN','INSPECTED')
+      ORDER BY s.room_id, s.departure_date DESC, s.arrival_date DESC, s.id`;
+    for (const row of rows) {
+      const today = todayByRoom.get(row.room_id);
+      const decision = carryOverDecision({
+        enabled: true,
+        cleanliness: row.cleanliness,
+        previousDepartureDate: row.departure_date,
+        workDate,
+        todayArrival: today?.arrival_date ?? null,
+        todayDeparture: today?.departure_date ?? null,
+      });
+      if (!decision.carry) continue;
+      keep.push(row.room_id);
+      const cleaner = permanentCleaner(row.assigned_to_id, housekeepers, away);
+      const minutes = Number(row.minutes) || 0;
+      await tx.$executeRaw`
+        INSERT INTO housekeeping_room_assignments
+          (id,hotel_tenant_id,work_date,room_id,assigned_to_id,reservation_stay_id,cleaning_type,assignment_origin,planned_minutes,carried_over,updated_at)
+        VALUES (
+          ${randomUUID()}::uuid, ${hotelTenantId}::uuid, ${workDate}::date, ${row.room_id}::uuid,
+          ${cleaner.assignedToId}::uuid, ${row.stay_id}::uuid,
+          'DEPARTURE'::"HousekeepingCleaningType",
+          ${cleaner.origin}::"HousekeepingAssignmentOrigin",
+          ${minutes}, true, NOW()
+        )
+        ON CONFLICT (hotel_tenant_id,work_date,room_id) DO UPDATE SET
+          reservation_stay_id=EXCLUDED.reservation_stay_id,
+          cleaning_type='DEPARTURE'::"HousekeepingCleaningType",
+          planned_minutes=EXCLUDED.planned_minutes,
+          carried_over=true,
+          assigned_to_id=CASE
+            WHEN housekeeping_room_assignments.assignment_origin='PERMANENT' THEN EXCLUDED.assigned_to_id
+            ELSE housekeeping_room_assignments.assigned_to_id
+          END,
+          updated_at=NOW()`;
+      if (!countedRooms.has(row.room_id)) added++;
+    }
+  }
+  await deleteStaleCarryOvers(tx, hotelTenantId, workDate, keep);
+  return added;
+}
+
+async function deleteStaleCarryOvers(tx: Prisma.TransactionClient, hotelTenantId: string, workDate: string, keepRoomIds: string[]) {
+  const keep = keepRoomIds.length ? Prisma.sql`AND a.room_id NOT IN (${Prisma.join(keepRoomIds.map((id) => Prisma.sql`${id}::uuid`))})` : Prisma.empty;
+  await tx.$executeRaw`
+    DELETE FROM housekeeping_room_assignments a
+    WHERE a.hotel_tenant_id=${hotelTenantId}::uuid AND a.work_date=${workDate}::date AND a.carried_over=true
+      ${keep}
+      AND NOT EXISTS (
+        SELECT 1 FROM reservation_room_stays s
+        JOIN reservations v ON v.id=s.reservation_id AND v.hotel_tenant_id=s.hotel_tenant_id
+        WHERE s.room_id=a.room_id AND s.hotel_tenant_id=a.hotel_tenant_id
+          AND ${workDate}::date BETWEEN s.arrival_date AND s.departure_date
+          AND v.source_present=true AND v.status NOT IN ('CANCELLED','NO_SHOW')
+      )`;
 }
 
 // Build/refresh one hotel's housekeeping plan for one local calendar day (idempotent)
@@ -172,6 +286,7 @@ export async function generateHotelDailyPlan(prisma: PrismaClient, hotelTenantId
         ORDER BY s.room_id, (s.departure_date=${workDate}::date) DESC, s.arrival_date DESC, s.id`;
 
       let roomsGenerated = 0;
+      const countedRooms = new Set<string>();
       for (const stay of stays) {
         const plan = cleaningPlan(stay, workDate); // REGULAR / EXPRESS / DEPARTURE / NONE + planned minutes
         const linenChange = linenDueToday(stay, workDate);
@@ -200,6 +315,7 @@ export async function generateHotelDailyPlan(prisma: PrismaClient, hotelTenantId
             reservation_stay_id=EXCLUDED.reservation_stay_id,
             cleaning_type=EXCLUDED.cleaning_type,
             planned_minutes=EXCLUDED.planned_minutes,
+            carried_over=false,
             assigned_to_id=CASE
               WHEN housekeeping_room_assignments.assignment_origin='PERMANENT' THEN EXCLUDED.assigned_to_id
               ELSE housekeeping_room_assignments.assigned_to_id
@@ -215,6 +331,7 @@ export async function generateHotelDailyPlan(prisma: PrismaClient, hotelTenantId
           continue;
         }
         roomsGenerated++;
+        countedRooms.add(stay.room_id);
 
         // Every daily run: occupied rooms become DIRTY. Express = dirty + ⚡ (is_express), regular = dirty only.
         await tx.$executeRaw`
@@ -223,6 +340,10 @@ export async function generateHotelDailyPlan(prisma: PrismaClient, hotelTenantId
           ON CONFLICT (hotel_tenant_id,room_id) DO UPDATE
           SET cleanliness='DIRTY', is_express=EXCLUDED.is_express, linen_change=EXCLUDED.linen_change, updated_at=NOW()`;
       }
+
+      const [setting] = await tx.$queryRaw<Array<{ carry_over_unfinished_departures: boolean }>>`
+        SELECT carry_over_unfinished_departures FROM hotel_tenants WHERE id=${hotelTenantId}::uuid`;
+      roomsGenerated += await applyUnfinishedDepartureCarry(tx, hotelTenantId, workDate, stays, housekeepers, away, setting?.carry_over_unfinished_departures !== false, countedRooms);
 
       // Permanent extra jobs (not rooms): default assignee + minutes + a description snapshot
       const extras = await tx.$queryRaw<{ extra_job_id: string; assigned_to_id: string; minutes: number; description: string }[]>`

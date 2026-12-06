@@ -72,6 +72,7 @@ export async function importHousekeeping(pool: Pool, data: HousekeepingImportJob
         VALUES ($1,$2,$3,$4,$4,$4,$5,NOW()) ON CONFLICT (hotel_tenant_id,number) DO UPDATE SET number=EXCLUDED.number RETURNING id`,
       [randomUUID(), data.hotelTenantId, row.room, `RN_${row.room}`, category.rows[0].id]);
       const roomId = room.rows[0].id;
+      // Merge only. A room ASA no longer lists keeps its cleanliness, and this import never deletes housekeeping assignments.
       await client.query(`INSERT INTO room_operational_states (id,hotel_tenant_id,room_id,updated_at)
         VALUES ($1,$2,$3,NOW()) ON CONFLICT (hotel_tenant_id,room_id) DO NOTHING`, [randomUUID(), data.hotelTenantId, roomId]);
       const reservation = await client.query(`INSERT INTO reservations

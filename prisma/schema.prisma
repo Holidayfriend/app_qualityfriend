@@ -379,6 +379,7 @@ model HousekeepingRoomAssignment {
   cleaningType      HousekeepingCleaningType     @default(REGULAR) @map("cleaning_type")
   assignmentOrigin  HousekeepingAssignmentOrigin @default(TODAY_ONLY) @map("assignment_origin")
   plannedMinutes    Int                          @map("planned_minutes")
+  carriedOver       Boolean                      @default(false) @map("carried_over")
   completedAt       DateTime?                    @map("completed_at") @db.Timestamptz(3)
   createdAt         DateTime                     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -538,6 +539,8 @@ model HotelTenant {
   forecastXmlName                                String?                                   @map("forecast_xml_name") @db.VarChar(255)
   // Configure before resolving hotel-local operational dates; no guessed default.
   timeZone                                       String?                                   @map("time_zone") @db.VarChar(80)
+  // Unfinished departure cleans stay on the next day's list until clean or inspected.
+  carryOverUnfinishedDepartures                  Boolean                                   @default(true) @map("carry_over_unfinished_departures")
   floorRecords                                   Floor[]
   roomCategoryRecords                            RoomCategory[]
   roomRecords                                    Room[]
