@@ -6,11 +6,13 @@ import { occupancyPercent } from "../housekeeping/dashboard-summary";
 import { addDaysIso } from "../schedule/week";
 import { competitorHpEquivalent, DEFAULT_HALF_BOARD_PER_PERSON } from "./board";
 import { OWN_HOTEL_PREFIX, loadMarketPrices } from "./market-prices";
+import { baselineRate, boundedRate, isWeekendStay, leadTimeDays } from "./pricing";
 
 export const REVENUE_WEEK_DAYS = 14;
 export { OWN_HOTEL_PREFIX };
 
 const closedReservationStatuses: ReservationStatus[] = ["CANCELLED", "NO_SHOW"];
+const PICKUP_LOOKBACK_DAYS = 7;
 
 export type RevenueStatus = "URGENT" | "ADJUST" | "OPTIMAL";
 
@@ -27,7 +29,12 @@ export type RevenueDayInput = {
   competitorHighest?: number | null;
   competitorCount?: number;
   competitorPricedThatNight?: number;
+  competitorSoldOut?: number;
   halfBoardSupplementPerPerson?: number;
+  promotion?: boolean;
+  pickupPoints?: number | null;
+  leadDays?: number;
+  weekend?: boolean;
 };
 
 export function weekDates(startIso: string, days = REVENUE_WEEK_DAYS) {
@@ -58,15 +65,16 @@ export function recommendationStatus(current: number | null, recommended: number
 }
 
 export function fallbackRate(occupancy: number, current: number | null, competitorAvg: number | null) {
-  if (current == null && competitorAvg == null) return null;
-  if (current == null) return Math.round(competitorAvg as number);
-  let rate = current;
-  if (occupancy >= 85) rate = current * 1.08;
-  else if (occupancy >= 70) rate = current * 1.03;
-  else if (occupancy <= 45) rate = current * 0.97;
-  if (competitorAvg != null && occupancy >= 80 && competitorAvg > rate) rate = (rate + competitorAvg) / 2;
-  if (competitorAvg != null && occupancy <= 50 && competitorAvg < rate) rate = (rate + competitorAvg) / 2;
-  return Math.max(1, Math.round(rate));
+  return baselineRate({
+    occupancy,
+    current,
+    competitorComparable: competitorAvg,
+    pickupPoints: null,
+    leadDays: 0,
+    weekend: false,
+    promotion: false,
+    soldOutCompetitors: 0,
+  });
 }
 
 function utcDay(iso: string) {
@@ -95,6 +103,11 @@ function rateForDate(parsed: Record<string, unknown> | null, date: string) {
   return Math.round(rate * 100) / 100;
 }
 
+function promotionSet(value: unknown) {
+  if (!Array.isArray(value)) return new Set<string>();
+  return new Set(value.filter((item): item is string => typeof item === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item)));
+}
+
 async function occupiedByDate(prisma: PrismaClient, hotelTenantId: string, dates: string[]) {
   const start = utcDay(dates[0]);
   const end = utcDay(dates[dates.length - 1]);
@@ -118,6 +131,20 @@ async function occupiedByDate(prisma: PrismaClient, hotelTenantId: string, dates
   }));
 }
 
+// Rooms booked for each stay date as of a prior snapshot (~7 days ago) → today's occupied − then = pickup.
+async function pickupByDate(prisma: PrismaClient, hotelTenantId: string, todayIso: string, dates: string[]) {
+  const lookback = utcDay(addDaysIso(todayIso, -PICKUP_LOOKBACK_DAYS));
+  const rows = await prisma.revenueDaySnapshot.findMany({
+    where: {
+      hotelTenantId,
+      snapshotDate: lookback,
+      stayDate: { gte: utcDay(dates[0]), lte: utcDay(dates[dates.length - 1]) },
+    },
+    select: { stayDate: true, occupiedRooms: true },
+  });
+  return new Map(rows.map((row) => [isoDate(row.stayDate), row.occupiedRooms] as const));
+}
+
 export async function loadHotelAdr(prisma: PrismaClient, hotelTenantId: string) {
   const settings = await prisma.competitorSettings.findUnique({
     where: { hotelTenantId },
@@ -134,13 +161,28 @@ export async function loadHotelAdr(prisma: PrismaClient, hotelTenantId: string) 
 async function recommendRates(prisma: PrismaClient, hotelTenantId: string, days: RevenueDayInput[]) {
   const priced = days.some((day) => day.current != null || day.competitorAvg != null);
   if (!priced) return { rates: new Map<string, number | null>(), ai: false };
+
+  const baselines = new Map(days.map((day) => [
+    day.date,
+    baselineRate({
+      occupancy: day.occupancy,
+      current: day.current,
+      competitorComparable: day.competitorComparable ?? day.competitorAvg,
+      pickupPoints: day.pickupPoints ?? null,
+      leadDays: day.leadDays ?? 0,
+      weekend: day.weekend ?? false,
+      promotion: day.promotion ?? false,
+      soldOutCompetitors: day.competitorSoldOut ?? 0,
+    }),
+  ]));
+
   let parsed: Record<string, unknown> | null = null;
   let ai = false;
   try {
     parsed = await completeHotelChatJson(prisma, hotelTenantId, [
       {
         role: "system",
-        content: "You recommend one nightly room rate in EUR for each stay date. Use only the facts given. Do not add events, weather, last year, or any number that is not in the facts. For each date: currentHp is this hotel's own half-board (HP) room price for 2 adults; competitorPublicMedian is the median of the competitors' public scraped prices that night (usually B&B or room only, not half board); competitorHpEquivalent is competitorPublicMedian plus halfBoardSupplementFor2Adults so it is comparable to currentHp; never compare currentHp directly to competitorPublicMedian. competitorHotels is how many hotels had a public price that night; trust the competitor figures less when that count is 0 or 1. Occupancy is the percent of rooms already booked. Raise the HP rate when occupancy is high and currentHp is at or below competitorHpEquivalent. Lower it slightly when occupancy is low and currentHp is clearly above competitorHpEquivalent. Keep it close when occupancy is moderate. If competitorHpEquivalent is null, decide from currentHp and occupancy only. Return JSON only: {\"rates\":[{\"date\":\"YYYY-MM-DD\",\"rate\":<positive number>}]}. Include every date once. rate is a positive HP room rate for 2 adults.",
+        content: "You fine-tune one nightly HP room rate in EUR for each stay date. Use only the facts given. Do not invent events, weather, or numbers. currentHp is this hotel's half-board room price for 2 adults. competitorPublicMedian is the scraped public median (usually B&B). competitorHpEquivalent adds halfBoardSupplementFor2Adults for a fair compare — never compare currentHp to competitorPublicMedian alone. calculatedBaseline already applies occupancy, weekend, lead time, pickup, sold-out competitors, and promotion rules; stay within about ±5% of calculatedBaseline and do not cut on promotion nights or busy weekends. Return JSON only: {\"rates\":[{\"date\":\"YYYY-MM-DD\",\"rate\":<positive number>}]}. Include every date once.",
       },
       {
         role: "user",
@@ -149,13 +191,19 @@ async function recommendRates(prisma: PrismaClient, hotelTenantId: string, days:
             date: day.date,
             occupancyPercent: day.occupancy,
             currentHp: day.current,
+            calculatedBaseline: baselines.get(day.date) ?? null,
             competitorPublicMedian: day.competitorAvg,
             competitorHpEquivalent: day.competitorComparable ?? null,
             halfBoardSupplementPerPerson: day.halfBoardSupplementPerPerson ?? DEFAULT_HALF_BOARD_PER_PERSON,
             halfBoardSupplementFor2Adults: (day.halfBoardSupplementPerPerson ?? DEFAULT_HALF_BOARD_PER_PERSON) * 2,
             competitorHotels: day.competitorPricedThatNight ?? day.competitorCount ?? 0,
+            competitorSoldOut: day.competitorSoldOut ?? 0,
             competitorLowestPublic: day.competitorLowest ?? null,
             competitorHighestPublic: day.competitorHighest ?? null,
+            pickupRoomsLast7Days: day.pickupPoints ?? null,
+            leadTimeDays: day.leadDays ?? 0,
+            weekendStay: day.weekend ?? false,
+            promotionNight: day.promotion ?? false,
           })),
         }),
       },
@@ -168,31 +216,39 @@ async function recommendRates(prisma: PrismaClient, hotelTenantId: string, days:
     ai,
     rates: new Map(days.map((day) => [
       day.date,
-      rateForDate(parsed, day.date) ?? fallbackRate(day.occupancy, day.current, day.competitorComparable ?? day.competitorAvg),
+      boundedRate(rateForDate(parsed, day.date), baselines.get(day.date) ?? null, day.current),
     ])),
   };
 }
 
 export async function generateHotelRevenueWeek(prisma: PrismaClient, hotelTenantId: string, startIso: string) {
   const dates = weekDates(startIso);
-  const [capacity, occupied, market, legacy, settings] = await Promise.all([
+  const [capacity, occupied, market, legacy, settings, priorOccupied] = await Promise.all([
     prisma.room.count({ where: { hotelTenantId, isActive: true, archivedAt: null } }),
     occupiedByDate(prisma, hotelTenantId, dates),
     loadMarketPrices(prisma, hotelTenantId, dates),
     loadHotelAdr(prisma, hotelTenantId),
-    prisma.competitorSettings.findUnique({ where: { hotelTenantId }, select: { halfBoardSupplementPerPerson: true } }),
+    prisma.competitorSettings.findUnique({
+      where: { hotelTenantId },
+      select: { halfBoardSupplementPerPerson: true, promotionDates: true },
+    }),
+    pickupByDate(prisma, hotelTenantId, startIso, dates),
   ]);
   const halfBoardPerPerson = settings?.halfBoardSupplementPerPerson == null
     ? DEFAULT_HALF_BOARD_PER_PERSON
     : Number(settings.halfBoardSupplementPerPerson);
+  const promotions = promotionSet(settings?.promotionDates);
+
   // Real per-day prices: our imported HP rates and the competitors' public prices for that date.
   // competitorAvg stays the public median (UI); competitorComparable adds half board for fair AI compare.
   const days: RevenueDayInput[] = dates.map((date) => {
     const day = market.days.get(date);
     const publicMedian = market.hasCompetitors ? day?.competitorAvg ?? null : legacy.competitorAvg;
+    const occupiedNow = occupied.get(date) ?? 0;
+    const prior = priorOccupied.get(date);
     return {
       date,
-      occupancy: occupancyPercent(occupied.get(date) ?? 0, capacity),
+      occupancy: occupancyPercent(occupiedNow, capacity),
       current: market.hasOwn ? day?.own ?? null : legacy.current,
       competitorAvg: publicMedian,
       competitorComparable: competitorHpEquivalent(publicMedian, halfBoardPerPerson),
@@ -200,27 +256,64 @@ export async function generateHotelRevenueWeek(prisma: PrismaClient, hotelTenant
       competitorHighest: market.hasCompetitors ? day?.competitorHigh ?? null : null,
       competitorCount: market.hasCompetitors ? day?.competitorCount ?? 0 : 0,
       competitorPricedThatNight: market.hasCompetitors ? day?.competitorPriced ?? 0 : 0,
+      competitorSoldOut: market.hasCompetitors ? day?.competitorSoldOut ?? 0 : 0,
       halfBoardSupplementPerPerson: halfBoardPerPerson,
+      promotion: promotions.has(date),
+      pickupPoints: prior == null ? null : Math.max(0, occupiedNow - prior),
+      leadDays: leadTimeDays(startIso, date),
+      weekend: isWeekendStay(date),
     };
   });
   const recommended = await recommendRates(prisma, hotelTenantId, days);
   const generatedAt = new Date();
-  await prisma.$transaction(days.map((day) => {
-    const recommendedRate = money(recommended.rates.get(day.date) ?? null);
-    const data = {
-      occupancyPercent: day.occupancy,
-      currentRate: money(day.current),
-      recommendedRate,
-      competitorAvg: money(day.competitorAvg),
-      status: recommendationStatus(day.current, recommendedRate),
-      generatedAt,
-    };
-    return prisma.revenueDailyRecommendation.upsert({
-      where: { hotelTenantId_stayDate: { hotelTenantId, stayDate: utcDay(day.date) } },
-      create: { id: randomUUID(), hotelTenantId, stayDate: utcDay(day.date), adopted: false, ...data },
-      update: data,
-    });
-  }));
+  const snapshotDate = utcDay(startIso);
+  await prisma.$transaction([
+    ...days.map((day) => {
+      const recommendedRate = money(recommended.rates.get(day.date) ?? null);
+      const data = {
+        occupancyPercent: day.occupancy,
+        currentRate: money(day.current),
+        recommendedRate,
+        competitorAvg: money(day.competitorAvg),
+        status: recommendationStatus(day.current, recommendedRate),
+        generatedAt,
+      };
+      return prisma.revenueDailyRecommendation.upsert({
+        where: { hotelTenantId_stayDate: { hotelTenantId, stayDate: utcDay(day.date) } },
+        create: { id: randomUUID(), hotelTenantId, stayDate: utcDay(day.date), adopted: false, ...data },
+        update: data,
+      });
+    }),
+    ...days.map((day) => prisma.revenueDaySnapshot.upsert({
+      where: {
+        hotelTenantId_snapshotDate_stayDate: {
+          hotelTenantId,
+          snapshotDate,
+          stayDate: utcDay(day.date),
+        },
+      },
+      create: {
+        id: randomUUID(),
+        hotelTenantId,
+        snapshotDate,
+        stayDate: utcDay(day.date),
+        occupiedRooms: occupied.get(day.date) ?? 0,
+        capacity,
+        ownRate: money(day.current),
+        competitorMedian: money(day.competitorAvg),
+        competitorCount: day.competitorPricedThatNight ?? day.competitorCount ?? 0,
+        competitorSoldOut: day.competitorSoldOut ?? 0,
+      },
+      update: {
+        occupiedRooms: occupied.get(day.date) ?? 0,
+        capacity,
+        ownRate: money(day.current),
+        competitorMedian: money(day.competitorAvg),
+        competitorCount: day.competitorPricedThatNight ?? day.competitorCount ?? 0,
+        competitorSoldOut: day.competitorSoldOut ?? 0,
+      },
+    })),
+  ]);
   return { hotelTenantId, startIso, days: days.length, ai: recommended.ai };
 }
 

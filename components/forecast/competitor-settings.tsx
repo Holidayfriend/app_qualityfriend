@@ -10,9 +10,22 @@ type Settings = {
   locationName: string | null;
   mustInclude: string[];
   halfBoardSupplementPerPerson: number;
+  priceHorizonDays: number;
+  minStars: number | null;
+  promotionDates: string[];
 };
 
-const empty: Settings = { latitude: null, longitude: null, locationCode: null, locationName: null, mustInclude: [], halfBoardSupplementPerPerson: 45 };
+const empty: Settings = {
+  latitude: null,
+  longitude: null,
+  locationCode: null,
+  locationName: null,
+  mustInclude: [],
+  halfBoardSupplementPerPerson: 45,
+  priceHorizonDays: 14,
+  minStars: null,
+  promotionDates: [],
+};
 
 type ScrapeHotel = { name: string; distanceKm: number | null; minPrice: number | null; maxPrice: number | null; rating: number | null; reviewCount: number | null };
 type ScrapeResult = { saved: number; mustHave: Array<{ name: string; found: boolean }>; hotels: ScrapeHotel[] };
@@ -24,6 +37,9 @@ export function CompetitorSettings() {
   const [longitude, setLongitude] = useState("");
   const [tags, setTags] = useState<string[]>([]);
   const [halfBoard, setHalfBoard] = useState("45");
+  const [horizon, setHorizon] = useState("14");
+  const [minStars, setMinStars] = useState("");
+  const [promotions, setPromotions] = useState("");
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -32,6 +48,17 @@ export function CompetitorSettings() {
   const [finding, setFinding] = useState(false);
   const [scraping, setScraping] = useState(false);
   const [scraped, setScraped] = useState<ScrapeResult | null>(null);
+
+  function applySettings(data: Settings) {
+    setSettings(data);
+    setLatitude(data.latitude === null ? "" : String(data.latitude));
+    setLongitude(data.longitude === null ? "" : String(data.longitude));
+    setTags(data.mustInclude ?? []);
+    setHalfBoard(String(data.halfBoardSupplementPerPerson ?? 45));
+    setHorizon(String(data.priceHorizonDays ?? 14));
+    setMinStars(data.minStars == null || data.minStars <= 0 ? "" : String(data.minStars));
+    setPromotions((data.promotionDates ?? []).join(", "));
+  }
 
   useEffect(() => {
     let active = true;
@@ -42,11 +69,7 @@ export function CompetitorSettings() {
       })
       .then((data) => {
         if (!active) return;
-        setSettings(data);
-        setLatitude(data.latitude === null ? "" : String(data.latitude));
-        setLongitude(data.longitude === null ? "" : String(data.longitude));
-        setTags(data.mustInclude ?? []);
-        setHalfBoard(String(data.halfBoardSupplementPerPerson ?? 45));
+        applySettings(data);
       })
       .catch(() => {
         if (active) setError(t.loadFailed);
@@ -129,7 +152,15 @@ export function CompetitorSettings() {
       const response = await fetch("/api/competitors/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ latitude, longitude, mustInclude: tags, halfBoardSupplementPerPerson: halfBoard }),
+        body: JSON.stringify({
+          latitude,
+          longitude,
+          mustInclude: tags,
+          halfBoardSupplementPerPerson: halfBoard,
+          priceHorizonDays: horizon,
+          minStars: minStars.trim() === "" ? null : minStars,
+          promotionDates: promotions,
+        }),
       });
       const data = await response.json().catch(() => null) as (Settings & { error?: string }) | null;
       if (!response.ok) {
@@ -137,11 +168,7 @@ export function CompetitorSettings() {
         return;
       }
       if (!data) return;
-      setSettings(data);
-      setLatitude(data.latitude === null ? "" : String(data.latitude));
-      setLongitude(data.longitude === null ? "" : String(data.longitude));
-      setTags(data.mustInclude ?? []);
-      setHalfBoard(String(data.halfBoardSupplementPerPerson ?? 45));
+      applySettings(data);
       setNotice(t.saved);
     } catch {
       setError(t.lookupFailed);
@@ -168,11 +195,31 @@ export function CompetitorSettings() {
             <input value={longitude} onChange={(event) => setLongitude(event.target.value)} inputMode="decimal" aria-label={t.longitude} className="mt-[5px] w-full rounded-[7px] border border-[var(--qf-border)] px-3 py-[9px] text-[13.5px] font-normal text-[var(--qf-text)] outline-none focus:border-[var(--qf-accent)]" />
           </label>
         </div>
-        <div className="mt-4 max-w-[280px]">
-          <label className="block text-[12px] font-semibold text-[var(--qf-text-muted)]">{t.halfBoardSupplement}
-            <input value={halfBoard} onChange={(event) => setHalfBoard(event.target.value)} inputMode="decimal" aria-label={t.halfBoardSupplement} className="mt-[5px] w-full rounded-[7px] border border-[var(--qf-border)] px-3 py-[9px] text-[13.5px] font-normal text-[var(--qf-text)] outline-none focus:border-[var(--qf-accent)]" />
+        <div className="mt-4 grid grid-cols-1 gap-3.5 md:grid-cols-3">
+          <div>
+            <label className="block text-[12px] font-semibold text-[var(--qf-text-muted)]">{t.halfBoardSupplement}
+              <input value={halfBoard} onChange={(event) => setHalfBoard(event.target.value)} inputMode="decimal" aria-label={t.halfBoardSupplement} className="mt-[5px] w-full rounded-[7px] border border-[var(--qf-border)] px-3 py-[9px] text-[13.5px] font-normal text-[var(--qf-text)] outline-none focus:border-[var(--qf-accent)]" />
+            </label>
+            <p className="mt-1 text-[12px] text-[var(--qf-text-muted)]">{t.halfBoardSupplementHint}</p>
+          </div>
+          <div>
+            <label className="block text-[12px] font-semibold text-[var(--qf-text-muted)]">{t.priceHorizon}
+              <input value={horizon} onChange={(event) => setHorizon(event.target.value)} inputMode="numeric" aria-label={t.priceHorizon} className="mt-[5px] w-full rounded-[7px] border border-[var(--qf-border)] px-3 py-[9px] text-[13.5px] font-normal text-[var(--qf-text)] outline-none focus:border-[var(--qf-accent)]" />
+            </label>
+            <p className="mt-1 text-[12px] text-[var(--qf-text-muted)]">{t.priceHorizonHint}</p>
+          </div>
+          <div>
+            <label className="block text-[12px] font-semibold text-[var(--qf-text-muted)]">{t.minStars}
+              <input value={minStars} onChange={(event) => setMinStars(event.target.value)} inputMode="numeric" placeholder={t.minStarsNone} aria-label={t.minStars} className="mt-[5px] w-full rounded-[7px] border border-[var(--qf-border)] px-3 py-[9px] text-[13.5px] font-normal text-[var(--qf-text)] outline-none focus:border-[var(--qf-accent)]" />
+            </label>
+            <p className="mt-1 text-[12px] text-[var(--qf-text-muted)]">{t.minStarsHint}</p>
+          </div>
+        </div>
+        <div className="mt-4">
+          <label className="block text-[12px] font-semibold text-[var(--qf-text-muted)]">{t.promotionDates}
+            <input value={promotions} onChange={(event) => setPromotions(event.target.value)} placeholder={t.promotionDatesPlaceholder} aria-label={t.promotionDates} className="mt-[5px] w-full rounded-[7px] border border-[var(--qf-border)] px-3 py-[9px] text-[13.5px] font-normal text-[var(--qf-text)] outline-none focus:border-[var(--qf-accent)]" />
           </label>
-          <p className="mt-1 text-[12px] text-[var(--qf-text-muted)]">{t.halfBoardSupplementHint}</p>
+          <p className="mt-1 text-[12px] text-[var(--qf-text-muted)]">{t.promotionDatesHint}</p>
         </div>
         <div className="mt-4">
           <p className="text-[12px] font-semibold text-[var(--qf-text-muted)]">{t.mustInclude}</p>
@@ -233,6 +280,9 @@ export function CompetitorSettings() {
 function message(code: string | undefined, t: ReturnType<typeof useForecast>["competitors"], missing?: string[]) {
   if (code === "INVALID_POSITION" || missing?.includes("POSITION")) return t.missingPosition;
   if (code === "INVALID_HALF_BOARD") return t.halfBoardInvalid;
+  if (code === "INVALID_HORIZON") return t.priceHorizonInvalid;
+  if (code === "INVALID_MIN_STARS") return t.minStarsInvalid;
+  if (code === "INVALID_PROMOTION_DATES") return t.promotionDatesInvalid;
   if (code === "TOO_MANY") return t.tagLimit;
   if (code === "LOCATION_NOT_FOUND") return t.locationMissing;
   if (code === "CREDENTIALS_MISSING") return t.credentialsMissing;

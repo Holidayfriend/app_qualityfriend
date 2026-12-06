@@ -18,7 +18,7 @@ type Hotel = {
   distanceKm: number | null;
   url: string;
   fetchedAt: string;
-  daily?: Array<{ date: string; minPrice: number | null; maxPrice: number | null; adr: number | null }>;
+  daily?: Array<{ date: string; minPrice: number | null; maxPrice: number | null; adr: number | null; soldOut?: boolean }>;
 };
 
 function dayText(date: string, locale: string) {
@@ -295,9 +295,9 @@ export function CompetitorsView() {
                         {hotel.daily.map((day) => (
                           <tr key={day.date} className="border-t border-[var(--qf-border)]">
                             <td className="py-1 pr-3">{dayText(day.date, locale)}</td>
-                            <td className="py-1 pr-3">{moneyText(day.minPrice)}</td>
-                            <td className="py-1 pr-3">{moneyText(day.maxPrice)}</td>
-                            <td className="py-1">{moneyText(day.adr)}</td>
+                            <td className="py-1 pr-3">{day.soldOut ? t.soldOut : moneyText(day.minPrice)}</td>
+                            <td className="py-1 pr-3">{day.soldOut ? "–" : moneyText(day.maxPrice)}</td>
+                            <td className="py-1">{day.soldOut ? t.soldOut : moneyText(day.adr)}</td>
                           </tr>
                         ))}
                       </tbody>

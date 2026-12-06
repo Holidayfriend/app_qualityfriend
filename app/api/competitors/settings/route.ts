@@ -23,6 +23,34 @@ function names(value: unknown) {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
+function promotionDates(value: unknown) {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function settingsPayload(settings: {
+  latitude: number | null;
+  longitude: number | null;
+  locationCode: number | null;
+  locationName: string | null;
+  mustInclude: unknown;
+  halfBoardSupplementPerPerson: unknown;
+  priceHorizonDays: number;
+  minStars: number | null;
+  promotionDates: unknown;
+} | null) {
+  return {
+    latitude: settings?.latitude ?? null,
+    longitude: settings?.longitude ?? null,
+    locationCode: settings?.locationCode ?? null,
+    locationName: settings?.locationName ?? null,
+    mustInclude: names(settings?.mustInclude),
+    halfBoardSupplementPerPerson: settings?.halfBoardSupplementPerPerson == null ? 45 : Number(settings.halfBoardSupplementPerPerson),
+    priceHorizonDays: settings?.priceHorizonDays ?? 14,
+    minStars: settings?.minStars ?? null,
+    promotionDates: promotionDates(settings?.promotionDates),
+  };
+}
+
 export async function GET() {
   const current = await actor();
   if ("error" in current) return NextResponse.json({ error: current.error }, { status: current.error === "FORBIDDEN" ? 403 : 401 });
@@ -34,14 +62,7 @@ export async function GET() {
   if (!hotel) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
   const settings = hotel.competitorSettings;
 
-  return NextResponse.json({
-    latitude: settings?.latitude ?? null,
-    longitude: settings?.longitude ?? null,
-    locationCode: settings?.locationCode ?? null,
-    locationName: settings?.locationName ?? null,
-    mustInclude: names(settings?.mustInclude),
-    halfBoardSupplementPerPerson: settings?.halfBoardSupplementPerPerson == null ? 45 : Number(settings.halfBoardSupplementPerPerson),
-  });
+  return NextResponse.json(settingsPayload(settings));
 }
 
 export async function POST(request: Request) {
@@ -103,12 +124,18 @@ export async function PUT(request: Request) {
           longitude: parsed.longitude,
           mustInclude: parsed.mustInclude,
           halfBoardSupplementPerPerson: parsed.halfBoardSupplementPerPerson,
+          priceHorizonDays: parsed.priceHorizonDays,
+          minStars: parsed.minStars,
+          promotionDates: parsed.promotionDates,
         },
         update: {
           latitude: parsed.latitude,
           longitude: parsed.longitude,
           mustInclude: parsed.mustInclude,
           halfBoardSupplementPerPerson: parsed.halfBoardSupplementPerPerson,
+          priceHorizonDays: parsed.priceHorizonDays,
+          minStars: parsed.minStars,
+          promotionDates: parsed.promotionDates,
         },
       });
       await recordAuditLog(tx, {
@@ -119,21 +146,14 @@ export async function PUT(request: Request) {
         entityType: "COMPETITOR_SETTINGS",
         entityId: current.hotelTenantId,
         changes: {
-          before: previous ? { latitude: previous.latitude, longitude: previous.longitude, locationCode: previous.locationCode, mustInclude: previous.mustInclude, halfBoardSupplementPerPerson: previous.halfBoardSupplementPerPerson == null ? null : Number(previous.halfBoardSupplementPerPerson) } : null,
-          after: { latitude: next.latitude, longitude: next.longitude, locationCode: next.locationCode, mustInclude: next.mustInclude, halfBoardSupplementPerPerson: Number(next.halfBoardSupplementPerPerson) },
+          before: previous ? settingsPayload(previous) : null,
+          after: settingsPayload(next),
         },
       });
       return next;
     });
 
-    return NextResponse.json({
-      latitude: saved.latitude,
-      longitude: saved.longitude,
-      locationCode: saved.locationCode,
-      locationName: saved.locationName,
-      mustInclude: names(saved.mustInclude),
-      halfBoardSupplementPerPerson: Number(saved.halfBoardSupplementPerPerson),
-    });
+    return NextResponse.json(settingsPayload(saved));
   } catch (error) {
     const code = error instanceof LocationLookupError ? error.code : "LOCATION_LOOKUP_FAILED";
     const status = code === "CREDENTIALS_MISSING" || code === "LOCATION_LOOKUP_FAILED" ? 502 : 400;

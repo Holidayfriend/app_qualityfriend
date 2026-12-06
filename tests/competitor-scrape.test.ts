@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkInDates, matchStoredCompetitor, searchKeywords, selectHotels } from "../lib/competitors/scrape";
+import { checkInDates, daysAheadList, matchStoredCompetitor, searchKeywords, selectHotels } from "../lib/competitors/scrape";
 
 test("builds the three hotel searches from the saved city, address, and name", () => {
   assert.deepEqual(searchKeywords({
@@ -99,6 +99,31 @@ test("searches the next 14 days, one night each", () => {
     ["2026-11-25", "2026-11-26"],
     ["2026-12-07", "2026-12-08"],
   ]);
+});
+
+test("supports a longer horizon and marks nights with no quote as sold out", () => {
+  const dates = checkInDates(new Date("2026-11-24T12:00:00Z"), daysAheadList(30));
+  assert.equal(dates.length, 30);
+  assert.equal(dates[29]?.checkIn, "2026-12-23");
+
+  const result = selectHotels([
+    {
+      date: "2026-11-24",
+      items: [
+        { title: "Hotel Am Hang", hotel_identifier: "hang", stars: 4, location: { latitude: 46.521, longitude: 11.425 }, prices: { price: 160 } },
+        { title: "Budget Inn", hotel_identifier: "budget", stars: 2, location: { latitude: 46.522, longitude: 11.426 }, prices: { price: 90 } },
+      ],
+    },
+    {
+      date: "2026-11-25",
+      items: [
+        { title: "Budget Inn", hotel_identifier: "budget", stars: 2, location: { latitude: 46.522, longitude: 11.426 }, prices: { price: 95 } },
+      ],
+    },
+  ], { latitude: 46.5207, longitude: 11.4248 }, "Weihrerhof", ["Am Hang"], 6, "2026-11-24", 4);
+
+  assert.equal(result.selected[0]?.soldOutDates.includes("2026-11-25"), true);
+  assert.equal(result.hotels.some((hotel) => hotel.title === "Budget Inn"), false);
 });
 
 test("keeps min, max and ADR for every date", () => {

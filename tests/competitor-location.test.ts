@@ -32,5 +32,37 @@ test("keeps at most 10 must-include competitor names", () => {
     latitude: 46.5207,
     longitude: 11.4248,
     mustInclude: ["Wolfsgrubenersee", "Drei Birken"],
+    halfBoardSupplementPerPerson: 45,
+    priceHorizonDays: 14,
+    minStars: null,
+    promotionDates: [],
+  });
+});
+
+test("parses horizon, min stars, and promotion nights", () => {
+  const badHorizon = parseCompetitorSettings({
+    latitude: 46.5,
+    longitude: 11.4,
+    mustInclude: [],
+    priceHorizonDays: 7,
+  });
+  assert.deepEqual(badHorizon, { error: "INVALID_HORIZON" });
+
+  const parsed = parseCompetitorSettings({
+    latitude: 46.5,
+    longitude: 11.4,
+    mustInclude: [],
+    priceHorizonDays: 30,
+    minStars: 4,
+    promotionDates: "2026-12-24, 2026-12-24, 2026-12-25",
+  });
+  assert.deepEqual(parsed, {
+    latitude: 46.5,
+    longitude: 11.4,
+    mustInclude: [],
+    halfBoardSupplementPerPerson: 45,
+    priceHorizonDays: 30,
+    minStars: 4,
+    promotionDates: ["2026-12-24", "2026-12-25"],
   });
 });

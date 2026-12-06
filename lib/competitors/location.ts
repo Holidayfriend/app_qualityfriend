@@ -66,7 +66,21 @@ export function parseCompetitorSettings(body: unknown) {
   if (mustInclude.length > 10) return { error: "TOO_MANY" as const };
   const halfBoard = halfBoardSupplement(data?.halfBoardSupplementPerPerson);
   if (halfBoard === undefined) return { error: "INVALID_HALF_BOARD" as const };
-  return { latitude, longitude, mustInclude, halfBoardSupplementPerPerson: halfBoard };
+  const priceHorizonDays = horizonDays(data?.priceHorizonDays);
+  if (priceHorizonDays === undefined) return { error: "INVALID_HORIZON" as const };
+  const minStars = starFloor(data?.minStars);
+  if (minStars === undefined) return { error: "INVALID_MIN_STARS" as const };
+  const promotionDates = promotionDateList(data?.promotionDates);
+  if (promotionDates === undefined) return { error: "INVALID_PROMOTION_DATES" as const };
+  return {
+    latitude,
+    longitude,
+    mustInclude,
+    halfBoardSupplementPerPerson: halfBoard,
+    priceHorizonDays,
+    minStars,
+    promotionDates,
+  };
 }
 
 function halfBoardSupplement(value: unknown) {
@@ -74,6 +88,41 @@ function halfBoardSupplement(value: unknown) {
   const parsed = typeof value === "number" ? value : Number(String(value).trim().replace(",", "."));
   if (!Number.isFinite(parsed) || parsed < 0 || parsed > 500) return undefined;
   return Math.round(parsed * 100) / 100;
+}
+
+function horizonDays(value: unknown) {
+  if (value === null || value === undefined || value === "") return 14;
+  const parsed = typeof value === "number" ? value : Number(String(value).trim());
+  if (!Number.isInteger(parsed) || parsed < 14 || parsed > 90) return undefined;
+  return parsed;
+}
+
+function starFloor(value: unknown) {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = typeof value === "number" ? value : Number(String(value).trim());
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 5) return undefined;
+  return parsed === 0 ? null : parsed;
+}
+
+function promotionDateList(value: unknown) {
+  if (value === null || value === undefined || value === "") return [] as string[];
+  if (typeof value === "string") {
+    const dates = value.split(/[\s,;]+/).map((item) => item.trim()).filter(Boolean);
+    return promotionDateList(dates);
+  }
+  if (!Array.isArray(value)) return undefined;
+  const dates: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== "string") return undefined;
+    const date = item.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return undefined;
+    if (seen.has(date)) continue;
+    seen.add(date);
+    dates.push(date);
+  }
+  if (dates.length > 120) return undefined;
+  return dates.sort();
 }
 
 function coordinate(value: unknown) {

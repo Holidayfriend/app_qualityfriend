@@ -34,7 +34,7 @@ test("own hotel ADR is current and the other ADR values average", () => {
 
 test("missing prices stay empty and a high occupancy rate moves up", () => {
   assert.equal(fallbackRate(92, null, null), null);
-  assert.equal(fallbackRate(92, 380, 401), 410);
+  assert.equal(fallbackRate(92, 380, 401), 422);
   assert.equal(recommendationStatus(380, 420), "URGENT");
   assert.equal(recommendationStatus(300, 312), "ADJUST");
   assert.equal(recommendationStatus(280, 282), "OPTIMAL");

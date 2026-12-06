@@ -30,19 +30,21 @@ function distance(value: unknown) {
   return amount((value as { distKm?: unknown }).distKm);
 }
 
-// Per-day prices saved by the last scrape (today onwards), shown under "Next 14 days".
-// ADR for a night is the bookable quoted price (min), not (min+max)/2.
-function dailyPrices(mentions: unknown) {
+type DailyRow = { date: string; minPrice: number | null; maxPrice: number | null; adr: number | null; soldOut: boolean };
+
+// Per-day prices saved by the last scrape (today onwards). ADR = bookable quoted price; sold-out nights are marked.
+function dailyPrices(mentions: unknown, horizonDays = 14): DailyRow[] {
   if (!Array.isArray(mentions)) return [];
   const today = new Date().toISOString().slice(0, 10);
-  return mentions.flatMap((entry) => {
+  return mentions.flatMap((entry): DailyRow[] => {
     if (!entry || typeof entry !== "object") return [];
-    const item = entry as { date?: unknown; price?: unknown; minPrice?: unknown; maxPrice?: unknown };
+    const item = entry as { date?: unknown; price?: unknown; minPrice?: unknown; maxPrice?: unknown; soldOut?: unknown };
     if (typeof item.date !== "string" || item.date < today) return [];
+    if (item.soldOut === true) return [{ date: item.date, minPrice: null, maxPrice: null, adr: null, soldOut: true }];
     const price = amount(item.minPrice ?? item.price);
     if (price === null) return [];
-    return [{ date: item.date, minPrice: price, maxPrice: amount(item.maxPrice ?? item.price) ?? price, adr: price }];
-  }).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 14);
+    return [{ date: item.date, minPrice: price, maxPrice: amount(item.maxPrice ?? item.price) ?? price, adr: price, soldOut: false }];
+  }).sort((a, b) => a.date.localeCompare(b.date)).slice(0, Math.max(14, horizonDays));
 }
 
 export async function GET() {
@@ -51,7 +53,7 @@ export async function GET() {
 
   const settings = await prisma.competitorSettings.findUnique({
     where: { hotelTenantId: current.hotelTenantId },
-    select: { locationCode: true },
+    select: { locationCode: true, priceHorizonDays: true },
   });
   if (!settings?.locationCode) {
     const narrative = await listForecastNarrative(prisma, current.hotelTenantId);
@@ -78,13 +80,14 @@ export async function GET() {
   });
 
   const narrative = await listForecastNarrative(prisma, current.hotelTenantId);
+  const horizon = settings.priceHorizonDays ?? 14;
   // Our own hotel is not a competitor, so it is left out of this list.
   return NextResponse.json({
     summary: narrative.competitor,
     hotels: rows.filter((row) => !row.name.startsWith("[OWN HOTEL] ")).map((row) => {
       const stars = Number(row.accommodationType);
-      const daily = dailyPrices(row.mentions);
-      const bookable = daily.map((day) => day.adr);
+      const daily = dailyPrices(row.mentions, horizon);
+      const bookable = daily.flatMap((day) => (day.adr == null ? [] : [day.adr]));
       // Min / max = lowest and highest bookable night; ADR = median of those nights.
       return {
         id: row.id,

@@ -40,7 +40,7 @@ export async function POST(request: Request) {
       hotelNameIt: true,
       city: true,
       streetAddress: true,
-      competitorSettings: { select: { locationCode: true } },
+      competitorSettings: { select: { locationCode: true, priceHorizonDays: true, minStars: true } },
     },
   });
   if (!hotel) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
@@ -64,6 +64,8 @@ export async function POST(request: Request) {
       streetAddress: hotel.streetAddress,
       hotelName,
       mustInclude: parsed.mustInclude,
+      horizonDays: hotel.competitorSettings?.priceHorizonDays ?? 14,
+      minStars: hotel.competitorSettings?.minStars ?? null,
     });
     const locationKey = String(locationCode);
     const fetchedAt = new Date();
@@ -83,7 +85,7 @@ export async function POST(request: Request) {
               minPrice: match.minPrice,
               maxPrice: match.maxPrice,
               adr: match.adr,
-              mentions: dailyMentions(match.daily) as Prisma.InputJsonValue,
+              mentions: dailyMentions(match.daily, match.soldOutDates) as Prisma.InputJsonValue,
               lastFetchedAt: fetchedAt,
             },
           });
@@ -125,7 +127,7 @@ export async function POST(request: Request) {
           latitude: item.latitude,
           longitude: item.longitude,
           image: item.image,
-          mentions: dailyMentions(item.daily) as Prisma.InputJsonValue,
+          mentions: dailyMentions(item.daily, item.soldOutDates) as Prisma.InputJsonValue,
           merchandisingLabels: [] as Prisma.InputJsonValue,
           rawPayload: item.raw as Prisma.InputJsonValue,
           bestValueRank: index + 1,

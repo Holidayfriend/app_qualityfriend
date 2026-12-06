@@ -646,6 +646,7 @@ model HotelTenant {
   competitorSettings                             CompetitorSettings?
   ownRoomRates                                   OwnRoomRate[]
   revenueDailyRecommendations                    RevenueDailyRecommendation[]
+  revenueDaySnapshots                            RevenueDaySnapshot[]
   budgetMonthSummaries                           BudgetMonthSummary[]
   budgetCategorySummaries                        BudgetCategorySummary[]
   forecastNarrative                              ForecastNarrative?
@@ -722,6 +723,12 @@ model CompetitorSettings {
   mustInclude                    Json        @default("[]") @map("must_include")
   // Extra amount per person included in our TAG_HP rates vs typical public B&B / room-only competitor prices.
   halfBoardSupplementPerPerson   Decimal     @default(45) @map("half_board_supplement_per_person") @db.Decimal(14, 2)
+  // How many nights ahead to scrape competitor prices (14–90). More days = higher DataForSEO cost.
+  priceHorizonDays               Int         @default(14) @map("price_horizon_days")
+  // Optional star floor for scraped hotels (e.g. 4). Null / 0 = no filter beyond mustInclude.
+  minStars                       Int?        @map("min_stars")
+  // Stay dates with a running promotion (e.g. 3=2). Recommendations do not cut further on these nights.
+  promotionDates                 Json        @default("[]") @map("promotion_dates")
   createdAt                      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt                      DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
   hotelTenant                    HotelTenant @relation(fields: [hotelTenantId], references: [id], onDelete: Cascade)
@@ -747,6 +754,26 @@ model RevenueDailyRecommendation {
   @@unique([hotelTenantId, stayDate])
   @@index([hotelTenantId, stayDate])
   @@map("revenue_daily_recommendations")
+}
+
+// One row per snapshot day and stay date. Comparing today with ~7 days ago gives pickup and price trend.
+model RevenueDaySnapshot {
+  id                String      @id @default(uuid()) @db.Uuid
+  hotelTenantId     String      @map("hotel_tenant_id") @db.Uuid
+  snapshotDate      DateTime    @map("snapshot_date") @db.Date
+  stayDate          DateTime    @map("stay_date") @db.Date
+  occupiedRooms     Int         @map("occupied_rooms")
+  capacity          Int
+  ownRate           Decimal?    @map("own_rate") @db.Decimal(14, 2)
+  competitorMedian  Decimal?    @map("competitor_median") @db.Decimal(14, 2)
+  competitorCount   Int         @default(0) @map("competitor_count")
+  competitorSoldOut Int         @default(0) @map("competitor_sold_out")
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  hotelTenant       HotelTenant @relation(fields: [hotelTenantId], references: [id], onDelete: Cascade)
+
+  @@unique([hotelTenantId, snapshotDate, stayDate])
+  @@index([hotelTenantId, snapshotDate])
+  @@map("revenue_day_snapshots")
 }
 
 model BudgetMonthSummary {

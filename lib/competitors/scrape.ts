@@ -1,11 +1,19 @@
 import { LocationLookupError } from "./location";
 
 const SEARCH_URL = "https://api.dataforseo.com/v3/business_data/google/hotel_searches";
-// One search per day for the next 14 days: check-in today / check-out tomorrow, then +1 day, and so on.
-export const DAYS_AHEAD = Array.from({ length: 14 }, (_, day) => day);
+export const DEFAULT_HORIZON_DAYS = 14;
+export const MAX_HORIZON_DAYS = 90;
 export const ADULTS = 2;
 export const NIGHTS = 1;
 export const RADIUS_KM = 6;
+
+export function daysAheadList(horizonDays = DEFAULT_HORIZON_DAYS) {
+  const days = Math.min(MAX_HORIZON_DAYS, Math.max(1, Math.trunc(horizonDays)));
+  return Array.from({ length: days }, (_, day) => day);
+}
+
+/** @deprecated use daysAheadList — kept so older imports keep working */
+export const DAYS_AHEAD = daysAheadList(DEFAULT_HORIZON_DAYS);
 
 export type SearchHotel = {
   key: string;
@@ -23,14 +31,17 @@ export type SearchHotel = {
   adr: number | null;
   prices: Record<string, number>;
   daily: DailyPrice[];
+  soldOutDates: string[];
   raw: Record<string, unknown>;
 };
 
 export type DailyPrice = { date: string; min: number; max: number; adr: number };
 
-export function dailyMentions(daily: DailyPrice[]) {
+export function dailyMentions(daily: DailyPrice[], soldOutDates: string[] = []) {
   // price / minPrice / adr are the bookable offer for that night; maxPrice may be the struck-through list price.
-  return daily.map((day) => ({ date: day.date, price: day.min, minPrice: day.min, maxPrice: day.max, adr: day.min }));
+  const priced = daily.map((day) => ({ date: day.date, price: day.min, minPrice: day.min, maxPrice: day.max, adr: day.min, soldOut: false }));
+  const sold = soldOutDates.map((date) => ({ date, soldOut: true as const }));
+  return [...priced, ...sold].sort((a, b) => a.date.localeCompare(b.date));
 }
 
 type HotelItem = {
@@ -84,7 +95,7 @@ export function distanceKm(lat1: number, lng1: number, lat2: number, lng2: numbe
   return radius * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-export function checkInDates(now: Date, daysAhead = DAYS_AHEAD, nights = NIGHTS) {
+export function checkInDates(now: Date, daysAhead: number[] = daysAheadList(), nights = NIGHTS) {
   return daysAhead.map((days) => {
     const checkIn = isoDate(now, days);
     return { checkIn, checkOut: isoDate(now, days + nights), date: checkIn };
@@ -98,9 +109,13 @@ export function selectHotels(
   mustInclude: string[],
   radiusKm = RADIUS_KM,
   _stayDate?: string,
+  minStars: number | null = null,
 ) {
   const merged = new Map<string, { item: HotelItem; prices: Record<string, number>; ranges: Record<string, DayRange> }>();
+  // Dates where the search returned hotels; a listed hotel with no price that day is sold out.
+  const answeredDates = new Set<string>();
   for (const batch of batches) {
+    if (batch.items.length) answeredDates.add(batch.date);
     for (const item of batch.items) {
       const title = item.title?.trim();
       if (!title) continue;
@@ -112,11 +127,18 @@ export function selectHotels(
     }
   }
 
+  const needles = mustInclude.map((name) => name.trim().toLowerCase()).filter(Boolean);
   const hotels = [...merged.entries()].flatMap(([key, entry]) => {
     const latitude = numberOrNull(entry.item.location?.latitude);
     const longitude = numberOrNull(entry.item.location?.longitude);
     const distance = latitude !== null && longitude !== null ? distanceKm(origin.latitude, origin.longitude, latitude, longitude) : null;
     if (distance !== null && distance > radiusKm) return [];
+    const own = isOwnHotel(entry.item.title ?? "", hotelName);
+    const nameKey = competitorNameKey(entry.item.title ?? "");
+    const must = needles.some((needle) => nameKey.includes(needle));
+    const stars = numberOrNull(entry.item.stars);
+    // Must-include and own hotel always keep; optional star floor only drops other scrape noise.
+    if (!own && !must && minStars != null && minStars > 0 && (stars == null || stars < minStars)) return [];
     // Per night: bookable price is the quoted offer (the lower figure). Struck-through list price is only kept as max.
     const daily = Object.entries(entry.ranges)
       .sort(([a], [b]) => a.localeCompare(b))
@@ -124,13 +146,13 @@ export function selectHotels(
     const bookable = daily.map((day) => day.adr);
     const minPrice = bookable.length ? Math.min(...bookable) : null;
     const maxPrice = bookable.length ? Math.max(...bookable) : null;
-    const own = isOwnHotel(entry.item.title ?? "", hotelName);
+    const soldOutDates = [...answeredDates].filter((date) => !entry.ranges[date]).sort();
     const title = own ? `[OWN HOTEL] ${entry.item.title}` : entry.item.title ?? "";
     return [{
       key,
       title,
       own,
-      stars: numberOrNull(entry.item.stars),
+      stars,
       rating: numberOrNull(entry.item.reviews?.value),
       reviewCount: numberOrNull(entry.item.reviews?.votes_count),
       latitude,
@@ -143,18 +165,18 @@ export function selectHotels(
       adr: medianPrices(bookable),
       prices: entry.prices,
       daily,
-      raw: { ...entry.item, title, distKm: distance, priceList: entry.prices, own },
+      soldOutDates,
+      raw: { ...entry.item, title, distKm: distance, priceList: entry.prices, own, soldOutDates },
     } satisfies SearchHotel];
   });
 
   hotels.sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
 
-  const needles = mustInclude.map((name) => name.trim().toLowerCase()).filter(Boolean);
   const mustHave = mustInclude.map((name) => ({
     name,
     found: hotels.some((hotel) => competitorNameKey(hotel.title).includes(name.trim().toLowerCase())),
   }));
-  // Only hotels the user typed under "Must include" are kept when scraping.
+  // Only hotels the user typed under "Must include" are kept when scraping (curated comp set).
   const selected = hotels.filter((hotel) => needles.some((needle) => competitorNameKey(hotel.title).includes(needle)));
   return { hotels, selected, mustHave };
 }
@@ -167,6 +189,8 @@ export async function searchCompetitorHotels(input: {
   streetAddress: string;
   hotelName: string;
   mustInclude: string[];
+  horizonDays?: number;
+  minStars?: number | null;
   now?: Date;
   sleep?: (ms: number) => Promise<void>;
 }) {
@@ -175,7 +199,7 @@ export async function searchCompetitorHotels(input: {
   if (!login || !password) throw new LocationLookupError("CREDENTIALS_MISSING");
 
   const now = input.now ?? new Date();
-  const dates = checkInDates(now);
+  const dates = checkInDates(now, daysAheadList(input.horizonDays ?? DEFAULT_HORIZON_DAYS));
   const keywords = searchKeywords(input);
   const tasks = keywords.flatMap((keyword) => dates.map((stay) => ({
     task: {
@@ -219,7 +243,7 @@ export async function searchCompetitorHotels(input: {
   }
 
   const today = checkInDates(now, [0])[0]?.date;
-  return selectHotels(batches, input, input.hotelName, input.mustInclude, RADIUS_KM, today);
+  return selectHotels(batches, input, input.hotelName, input.mustInclude, RADIUS_KM, today, input.minStars ?? null);
 }
 
 function quotedPrices(prices: HotelItem["prices"]) {

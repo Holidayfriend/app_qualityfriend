@@ -27,16 +27,29 @@ export function median(values: Array<number | null | undefined>) {
 }
 
 // A competitor's saved per-date prices (written by "Update prices") -> bookable price per date.
-// Uses minPrice / price only. Does not average with the struck-through max.
+// Uses minPrice / price only. Does not average with the struck-through max. Skips sold-out nights.
 export function dailyFromMentions(mentions: unknown, dates: Set<string>) {
   const result = new Map<string, number>();
   if (!Array.isArray(mentions)) return result;
   for (const entry of mentions) {
     if (!entry || typeof entry !== "object") continue;
-    const item = entry as { date?: unknown; price?: unknown; minPrice?: unknown };
+    const item = entry as { date?: unknown; price?: unknown; minPrice?: unknown; soldOut?: unknown };
     if (typeof item.date !== "string" || !dates.has(item.date)) continue;
+    if (item.soldOut === true) continue;
     const price = num(item.minPrice ?? item.price);
     if (price !== null && price > 0) result.set(item.date, price);
+  }
+  return result;
+}
+
+// Stay dates where the scrape marked the hotel sold out (searched that night, no bookable quote).
+export function soldOutFromMentions(mentions: unknown, dates: Set<string>) {
+  const result = new Set<string>();
+  if (!Array.isArray(mentions)) return result;
+  for (const entry of mentions) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as { date?: unknown; soldOut?: unknown };
+    if (typeof item.date === "string" && dates.has(item.date) && item.soldOut === true) result.add(item.date);
   }
   return result;
 }
@@ -50,27 +63,26 @@ export function weightedPrice(items: Array<{ price: number | null; weight: numbe
   return round2(priced.reduce((sum, item, index) => sum + item.price * weights[index], 0) / total);
 }
 
-// Competitor level for one date. Every competitor that has an ADR counts: its own price for that date,
-// or - when it returned none that day - its average ADR over the other days (`overall`).
-// Competitors with no price at all are left out. Lowest / highest only use real prices for that date.
-export function competitorsOnDate(competitors: Array<{ days: Map<string, number>; overall?: number | null }>, date: string) {
+// Competitor level for one date: only hotels with a real bookable price that night.
+// Days with no scrape price stay empty (no fill from another night's ADR). Sold-out is counted separately.
+export function competitorsOnDate(
+  competitors: Array<{ days: Map<string, number>; soldOut?: Set<string> }>,
+  date: string,
+) {
   const actual: number[] = [];
-  const used: number[] = [];
+  let soldOut = 0;
   for (const competitor of competitors) {
     const price = competitor.days.get(date);
-    if (price !== undefined) {
-      actual.push(price);
-      used.push(price);
-    } else if (competitor.overall != null) {
-      used.push(competitor.overall);
-    }
+    if (price !== undefined) actual.push(price);
+    else if (competitor.soldOut?.has(date)) soldOut += 1;
   }
   return {
-    avg: median(used),
+    avg: median(actual),
     low: actual.length ? Math.min(...actual) : null,
     high: actual.length ? Math.max(...actual) : null,
-    count: used.length,
+    count: actual.length,
     priced: actual.length,
+    soldOut,
   };
 }
 
@@ -82,6 +94,7 @@ export type DayMarket = {
   // Hotels in the average, and how many of them had a real price on that date.
   competitorCount: number;
   competitorPriced: number;
+  competitorSoldOut: number;
 };
 
 export type MarketPrices = {
@@ -93,7 +106,7 @@ export type MarketPrices = {
   // Our imported price per category and date (same figures as the My prices page).
   categoryDaily: Map<string, Array<{ date: string; price: number }>>;
   competitorAverage: number | null;
-  competitors: Array<{ name: string; distanceKm: number | null; rating: number | null; reviewCount: number | null; averageRate: number | null; daysWithPrice: number }>;
+  competitors: Array<{ name: string; distanceKm: number | null; rating: number | null; reviewCount: number | null; averageRate: number | null; daysWithPrice: number; daysSoldOut: number }>;
 };
 
 // Our imported prices (own_room_rates) and the competitors' per-date prices for the given dates.
@@ -121,7 +134,8 @@ export async function loadMarketPrices(prisma: PrismaClient, hotelTenantId: stri
     reviewCount: row.reviewCount,
     distanceKm: row.rawPayload && typeof row.rawPayload === "object" && !Array.isArray(row.rawPayload) ? num((row.rawPayload as { distKm?: unknown }).distKm) : null,
     days: dailyFromMentions(row.mentions, dateSet),
-  })).map((competitor) => ({ ...competitor, overall: median([...competitor.days.values()]) }));
+    soldOut: soldOutFromMentions(row.mentions, dateSet),
+  }));
 
   const ownByDate = new Map<string, Array<{ price: number | null; weight: number }>>();
   const byCategory = new Map<string, Array<{ date: string; price: number }>>();
@@ -147,12 +161,13 @@ export async function loadMarketPrices(prisma: PrismaClient, hotelTenantId: stri
       competitorHigh: market.high,
       competitorCount: market.count,
       competitorPriced: market.priced,
+      competitorSoldOut: market.soldOut,
     });
   }
   const values = [...days.values()];
   return {
     hasOwn: values.some((day) => day.own !== null),
-    hasCompetitors: values.some((day) => day.competitorCount > 0),
+    hasCompetitors: values.some((day) => day.competitorCount > 0 || day.competitorSoldOut > 0),
     days,
     categories: new Map([...byCategory.entries()].flatMap(([id, list]) => { const average = mean(list.map((item) => item.price)); return average === null ? [] : [[id, average] as const]; })),
     categoryDaily: byCategory,
@@ -165,6 +180,7 @@ export async function loadMarketPrices(prisma: PrismaClient, hotelTenantId: stri
       reviewCount: competitor.reviewCount,
       averageRate: median([...competitor.days.values()]),
       daysWithPrice: competitor.days.size,
-    })).filter((competitor) => competitor.daysWithPrice > 0),
+      daysSoldOut: competitor.soldOut.size,
+    })).filter((competitor) => competitor.daysWithPrice > 0 || competitor.daysSoldOut > 0),
   };
 }
