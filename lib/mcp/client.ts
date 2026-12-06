@@ -8,6 +8,7 @@ export class McpApiError extends Error {
 }
 
 function baseUrl() { return (process.env.MCP_API_BASE_URL || defaultBaseUrl).replace(/\/$/, ""); }
+export function mcpPublicBaseUrl() { return baseUrl(); }
 
 const retryableConnectionCodes = new Set(["EAI_AGAIN", "ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT"]);
 

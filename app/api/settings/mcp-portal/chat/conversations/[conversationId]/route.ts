@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { deleteMcpConversation, getMcpConversationFiles, getMcpConversationMessages, getMcpConversations, McpApiError, updateMcpConversationTitle } from "@/lib/mcp/client";
+import { deleteMcpConversation, getMcpConversationFiles, getMcpConversationMessages, getMcpConversations, mcpPublicBaseUrl, McpApiError, updateMcpConversationTitle } from "@/lib/mcp/client";
 import { normalizeChatFiles, normalizeConversationMessages, normalizeConversations } from "@/lib/mcp/chat-data";
 import { object } from "@/lib/mcp/prompt-data";
 import { getMcpPortalContext } from "@/lib/mcp/portal-context";
@@ -23,7 +23,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ con
     const conversations = normalizeConversations(conversationsPayload).filter((item) => !item.archived);
     const conversation = conversations.find((item) => item.id === conversationId) ?? null;
     const messageData = normalizeConversationMessages(messagesPayload);
-    return NextResponse.json({ conversation, conversations, messages: messageData.messages, conversationProvider: messageData.conversation, files: normalizeChatFiles(filesPayload) });
+    return NextResponse.json({ conversation, conversations, messages: messageData.messages, conversationProvider: messageData.conversation, files: normalizeChatFiles(filesPayload), fileBaseUrl: mcpPublicBaseUrl() });
   } catch (error) { return failure(error, "MCP conversation could not be loaded."); }
 }
 
