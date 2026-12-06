@@ -5,10 +5,22 @@ import { Pool } from "pg";
 import { vapidPublicKey } from "./vapid-public";
 
 const require = createRequire(import.meta.url);
-const webpush = require("web-push") as {
+type WebPush = {
   setVapidDetails(subject: string, publicKey: string, privateKey: string): void;
   sendNotification(subscription: { endpoint: string; keys: { p256dh: string; auth: string } }, payload: string, options?: { TTL?: number }): Promise<unknown>;
 };
+let webpush: WebPush | null | undefined;
+
+function pushLibrary() {
+  if (webpush !== undefined) return webpush;
+  try {
+    webpush = require("web-push") as WebPush;
+  } catch (error) {
+    webpush = null;
+    console.error("Phone notifications are unavailable because web-push is not installed", error instanceof Error ? error.message : error);
+  }
+  return webpush;
+}
 
 export type PushDraft = {
   hotelTenantId: string;
@@ -55,9 +67,10 @@ export async function sendNotificationPushes(drafts: PushDraft[]) {
   const secret = privateKey();
   const key = publicKey();
   const connectionString = process.env.DATABASE_URL;
-  if (!secret || !key || !connectionString || !drafts.length) return;
+  const library = pushLibrary();
+  if (!secret || !key || !connectionString || !drafts.length || !library) return;
   if (!vapidReady) {
-    webpush.setVapidDetails(subject(), key, secret);
+    library.setVapidDetails(subject(), key, secret);
     vapidReady = true;
   }
   pool ??= new Pool({ connectionString, max: 2 });
@@ -81,7 +94,7 @@ export async function sendNotificationPushes(drafts: PushDraft[]) {
       const payload = JSON.stringify({ title: text.title, body: text.body, url: item.destination });
       return saved.rows.map(async (row) => {
         try {
-          await webpush.sendNotification({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } }, payload, { TTL: 60 * 60 });
+          await library.sendNotification({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } }, payload, { TTL: 60 * 60 });
         } catch (error) {
           const status = error && typeof error === "object" && "statusCode" in error ? Number(error.statusCode) : 0;
           if (status === 404 || status === 410) {
