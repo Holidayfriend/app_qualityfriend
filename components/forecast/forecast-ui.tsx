@@ -12,7 +12,7 @@ export function useForecast() {
   return forecastMessages[locale];
 }
 
-export function ForecastShell({ activeItem, children }: { activeItem: "revenue" | "competitors" | "budget" | "myPrices"; children: ReactNode }) {
+export function ForecastShell({ activeItem, children }: { activeItem: "revenue" | "competitors" | "budget" | "myPrices" | "exportForecast"; children: ReactNode }) {
   const t = useForecast();
   const { locale, dictionary } = useI18n();
   const tabs = [
@@ -20,9 +20,10 @@ export function ForecastShell({ activeItem, children }: { activeItem: "revenue" 
     { id: "competitors", href: "/competitors", label: `🏆 ${moduleNavigationMessages[locale].competitors}` },
     { id: "budget", href: "/budget", label: `📊 ${dictionary.navigation.budget}` },
     { id: "myPrices", href: "/my-prices", label: `💶 ${t.myPrices.tab}` },
+    { id: "exportForecast", href: "/revenue/export", label: `⬇ ${t.exportForecast?.tab ?? "Export"}` },
   ] as const;
   return (
-    <AppShell activeItem={activeItem === "myPrices" ? "revenue" : activeItem} pageTitle={t.title}>
+    <AppShell activeItem={activeItem === "myPrices" || activeItem === "exportForecast" ? "revenue" : activeItem} pageTitle={t.title}>
       <main className="w-full p-4 pb-24 sm:p-5 lg:px-7 lg:py-6">
         <nav className="mb-3.5 flex flex-wrap gap-2" aria-label={t.title}>
           {tabs.map((tab) => (
