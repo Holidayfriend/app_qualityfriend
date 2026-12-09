@@ -13,6 +13,7 @@ import { useAiRecommendation } from "../ai/use-ai-recommendation";
 import { getTasksMessages, type TasksMessages } from "../../lib/i18n/tasks-messages";
 import { RichTextEditor, richTextHtml, sanitizeJobHtml, type RichTextEditorHandle } from "../recruiting/rich-text-editor";
 import { dueWithTime, moveIndex } from "../../lib/checklists/due-time";
+import { emptyChecklistItemDraft, formatTargetRange, hasChecklistValue, parseChecklistNumber, valueOutOfRange, type ChecklistItemDraft } from "../../lib/checklists/item-value";
 import { hotelLocalIso, readHotelTimeZone } from "../../lib/hotel/clock";
 import { useTasks, type PublicChecklist, type PublicChecklistItem, type PublicTask } from "./tasks-provider";
 import { isOffline, offlineSaveMessage } from "../../lib/pwa/offline";
@@ -525,7 +526,7 @@ export function ChecklistFormPage({ id }: { id?: string }) {
   const source = existing || templates.find((item) => item.id === templateId);
   const [title, setTitle] = useState("");
   const [desc, setDesc] = useState("");
-  const [items, setItems] = useState<string[]>([]);
+  const [items, setItems] = useState<ChecklistItemDraft[]>([]);
   const [itemInput, setItemInput] = useState("");
   const [assignType, setAssignType] = useState<"all" | "dept" | "person">("all");
   const [departmentIds, setDepartmentIds] = useState<string[]>([]);
@@ -549,7 +550,13 @@ export function ChecklistFormPage({ id }: { id?: string }) {
   function fillFrom(selected: PublicChecklist) {
     setTitle(selected.title);
     setDesc(richTextHtml(selected.desc));
-    setItems(selected.items.map((row) => row.text));
+    setItems(selected.items.map((row) => ({
+      text: row.text,
+      valueLabel: row.valueLabel,
+      valueUnit: row.valueUnit,
+      valueMin: row.valueMin == null ? "" : String(row.valueMin),
+      valueMax: row.valueMax == null ? "" : String(row.valueMax),
+    })));
     setAssignType(selected.assignType);
     setDepartmentIds(selected.departmentIds?.length ? selected.departmentIds : selected.departmentId ? [selected.departmentId] : departments[0] ? [departments[0].id] : []);
     setAssigneeId(selected.assigneeId || users[0]?.id || "");
@@ -578,7 +585,7 @@ export function ChecklistFormPage({ id }: { id?: string }) {
   function addItem() {
     const value = itemInput.trim();
     if (!value) return;
-    setItems([...items, value]);
+    setItems([...items, emptyChecklistItemDraft(value)]);
     setItemInput("");
   }
 
@@ -591,6 +598,10 @@ export function ChecklistFormPage({ id }: { id?: string }) {
 
   async function save(status: "active" | "draft", kind: "checklist" | "template") {
     if (!title.trim()) { toast({ message: t.titleRequired, tone: "error" }); return; }
+    if (items.some((item) => (item.valueMin.trim() && parseChecklistNumber(item.valueMin) == null) || (item.valueMax.trim() && parseChecklistNumber(item.valueMax) == null))) {
+      toast({ message: t.itemValueInvalid, tone: "error" });
+      return;
+    }
     if (isOffline()) { toast({ message: offlineSaveMessage(locale), tone: "error" }); return; }
     setBusy(true);
     const nextDesc = sanitizeJobHtml(descRef.current?.getHtml() ?? desc);
@@ -633,13 +644,14 @@ export function ChecklistFormPage({ id }: { id?: string }) {
             <div style={{ fontSize: 11.5, color: "var(--text3)", marginBottom: 16 }}>{t.autoTranslate}</div>
             <div style={{ marginBottom: 16 }}><AttachmentField existing={kept} files={uploads} onExistingChange={setKept} onFilesChange={setUploads} onProcessingChange={setAttachmentsBusy} /></div>
             <label className="field-lbl">{t.points}</label>
+            <div style={{ fontSize: 11.5, color: "var(--text3)", marginBottom: 8 }}>{t.itemValueOptional}</div>
             {items.length > 1 ? <div style={{ fontSize: 11.5, color: "var(--text3)", marginBottom: 8 }}>{t.dragItem}</div> : null}
-            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 10 }}>
               {items.map((item, index) => (
                 <div
-                  key={`${item}-${index}`}
+                  key={index}
                   className="doc-row"
-                  style={{ padding: "8px 10px", opacity: dragFrom === index ? 0.55 : 1 }}
+                  style={{ padding: "8px 10px", alignItems: "flex-start", opacity: dragFrom === index ? 0.55 : 1 }}
                   onDragOver={(event) => event.preventDefault()}
                   onDrop={() => {
                     if (dragFrom == null) return;
@@ -652,15 +664,23 @@ export function ChecklistFormPage({ id }: { id?: string }) {
                     role="button"
                     aria-label={t.dragItem}
                     title={t.dragItem}
-                    style={{ cursor: "grab", color: "var(--text3)", fontSize: 14, lineHeight: 1, userSelect: "none" }}
+                    style={{ cursor: "grab", color: "var(--text3)", fontSize: 14, lineHeight: 1, paddingTop: 10, userSelect: "none" }}
                     onDragStart={(event: DragEvent<HTMLSpanElement>) => {
                       event.dataTransfer.effectAllowed = "move";
                       setDragFrom(index);
                     }}
                     onDragEnd={() => setDragFrom(null)}
                   >⋮⋮</span>
-                  <div className="doc-ic" style={{ width: 26, height: 26, fontSize: 12 }}>{index + 1}</div>
-                  <div className="doc-name">{item}</div>
+                  <div className="doc-ic" style={{ width: 26, height: 26, fontSize: 12, marginTop: 6 }}>{index + 1}</div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <input className="field-input" style={{ marginBottom: 8 }} value={item.text} onChange={(event) => setItems(items.map((row, rowIndex) => rowIndex === index ? { ...row, text: event.target.value } : row))} />
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(88px, 1fr))", gap: 6 }}>
+                      <input className="field-input" style={{ marginBottom: 0 }} value={item.valueLabel} placeholder={t.itemValueLabelPlaceholder} aria-label={t.itemValueLabel} onChange={(event) => setItems(items.map((row, rowIndex) => rowIndex === index ? { ...row, valueLabel: event.target.value } : row))} />
+                      <input className="field-input" style={{ marginBottom: 0 }} value={item.valueUnit} placeholder={t.itemValueUnitPlaceholder} aria-label={t.itemValueUnit} onChange={(event) => setItems(items.map((row, rowIndex) => rowIndex === index ? { ...row, valueUnit: event.target.value } : row))} />
+                      <input className="field-input" style={{ marginBottom: 0 }} value={item.valueMin} placeholder={t.itemValueMin} aria-label={t.itemValueMin} inputMode="decimal" onChange={(event) => setItems(items.map((row, rowIndex) => rowIndex === index ? { ...row, valueMin: event.target.value } : row))} />
+                      <input className="field-input" style={{ marginBottom: 0 }} value={item.valueMax} placeholder={t.itemValueMax} aria-label={t.itemValueMax} inputMode="decimal" onChange={(event) => setItems(items.map((row, rowIndex) => rowIndex === index ? { ...row, valueMax: event.target.value } : row))} />
+                    </div>
+                  </div>
                   <button type="button" className="icon-btn danger" onClick={() => setItems(items.filter((_, i) => i !== index))}>🗑️</button>
                 </div>
               ))}
@@ -742,6 +762,24 @@ export function ChecklistFormPage({ id }: { id?: string }) {
   </Shell>;
 }
 
+function itemSaveSignature(input: {
+  state: string;
+  comment: string;
+  recordedValue: string;
+  assigneeId: string;
+  keepIds: string[];
+  files: File[];
+}) {
+  return JSON.stringify({
+    state: input.state,
+    comment: input.comment.trim(),
+    recordedValue: input.recordedValue.trim(),
+    assigneeId: input.assigneeId,
+    keepIds: input.keepIds,
+    files: input.files.map((file) => `${file.name}:${file.size}:${file.lastModified}`),
+  });
+}
+
 function ChecklistItemEditor({
   row,
   users,
@@ -753,58 +791,111 @@ function ChecklistItemEditor({
   users: { id: string; name: string }[];
   editable: boolean;
   showAttachmentBox: boolean;
-  save: (input: { state: PublicChecklistItem["state"]; comment: string; assigneeId: string; keepAttachmentIds: string[]; files: File[] }) => Promise<string | null>;
+  save: (input: { state: PublicChecklistItem["state"]; comment: string; recordedValue: string; assigneeId: string; keepAttachmentIds: string[]; files: File[] }) => Promise<string | null>;
 }) {
   const t = useT();
   const { locale } = useI18n();
   const toast = useToast();
+  const hasValue = hasChecklistValue(row);
+  const range = formatTargetRange(row.valueMin, row.valueMax, row.valueUnit);
   const [state, setState] = useState(row.state);
   const [comment, setComment] = useState(row.comment);
+  const [recordedValue, setRecordedValue] = useState(row.recordedValue);
   const [assigneeId, setAssigneeId] = useState(row.assigneeId);
   const [kept, setKept] = useState<AttachmentItem[]>(row.attachments ?? []);
   const [uploads, setUploads] = useState<File[]>([]);
   const [attachmentsBusy, setAttachmentsBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const lastSaved = useRef<string | null>(null);
+  const awaitingServer = useRef(false);
+  const requestId = useRef(0);
+  const activeState = editable ? state : row.state;
+  const activeComment = editable ? comment : row.comment;
+  const activeValue = editable ? recordedValue : row.recordedValue;
+  const activeAssignee = editable ? assigneeId : row.assigneeId;
+  const outOfRange = hasValue && valueOutOfRange(activeValue, row.valueMin, row.valueMax);
+  const invalidValue = hasValue && activeValue.trim() !== "" && parseChecklistNumber(activeValue) == null;
+  const commentMissing = editable && state === "exception" && !comment.trim();
+  const serverKey = (row.attachments ?? []).map((file) => file.id).join(",");
 
-  async function submit() {
-    if (state === "exception" && !comment.trim()) {
-      toast({ message: t.exceptionRequired, tone: "error" });
+  function snapshot(files = uploads, keep = kept) {
+    return itemSaveSignature({
+      state: activeState,
+      comment: activeComment,
+      recordedValue: activeValue,
+      assigneeId: activeAssignee,
+      keepIds: keep.map((file) => file.id ?? ""),
+      files,
+    });
+  }
+
+  useEffect(() => {
+    if (!editable && !showAttachmentBox) return;
+    if (attachmentsBusy || saving || awaitingServer.current) return;
+    const next = snapshot();
+    if (lastSaved.current == null) {
+      lastSaved.current = next;
       return;
     }
+    if (next === lastSaved.current || commentMissing || invalidValue) return;
+    if (saved) setSaved(false);
+    const timer = window.setTimeout(() => { void persist(next); }, uploads.length ? 300 : 700);
+    return () => window.clearTimeout(timer);
+  }, [activeAssignee, activeComment, activeState, activeValue, assigneeId, attachmentsBusy, comment, commentMissing, editable, invalidValue, kept, recordedValue, saved, saving, showAttachmentBox, state, uploads]);
+
+  useEffect(() => {
+    if (!awaitingServer.current) return;
+    const nextKept = row.attachments ?? [];
+    const nextKey = nextKept.map((file) => file.id).join(",");
+    const localKey = kept.map((file) => file.id).join(",");
+    if (nextKey === localKey && uploads.length) return;
+    awaitingServer.current = false;
+    setUploads([]);
+    setKept(nextKept);
+    lastSaved.current = itemSaveSignature({
+      state: activeState,
+      comment: activeComment,
+      recordedValue: activeValue,
+      assigneeId: activeAssignee,
+      keepIds: nextKept.map((file) => file.id ?? ""),
+      files: [],
+    });
+  }, [activeAssignee, activeComment, activeState, activeValue, kept, serverKey, uploads.length]);
+
+  async function persist(expected: string) {
+    const hadFiles = uploads.length > 0;
+    if (hadFiles) awaitingServer.current = true;
+    const id = ++requestId.current;
     setSaving(true);
-    const error = await save({ state, comment, assigneeId, keepAttachmentIds: kept.map((file) => file.id).filter((fileId): fileId is string => Boolean(fileId)), files: uploads });
+    const error = await save({
+      state: activeState,
+      comment: activeComment,
+      recordedValue: activeValue,
+      assigneeId: activeAssignee,
+      keepAttachmentIds: kept.map((file) => file.id).filter((fileId): fileId is string => Boolean(fileId)),
+      files: uploads,
+    });
+    if (id !== requestId.current) return;
     setSaving(false);
     if (error) {
-      toast({ message: error === "OFFLINE" || isOffline() ? offlineSaveMessage(locale) : error === "EXCEPTION_COMMENT_REQUIRED" ? t.exceptionRequired : t.checklistSaveFailed, tone: "error" });
+      awaitingServer.current = false;
+      toast({ message: error === "OFFLINE" || isOffline() ? offlineSaveMessage(locale) : error === "EXCEPTION_COMMENT_REQUIRED" ? t.exceptionRequired : error === "INVALID_VALUE" ? t.itemValueInvalid : t.checklistSaveFailed, tone: "error" });
       return;
     }
-    toast({ message: t.itemSaved, tone: "success" });
+    if (!hadFiles) lastSaved.current = expected;
+    setSaved(true);
   }
 
-  const stateLabel = row.state === "done" ? t.itemDone : row.state === "exception" ? t.itemException : t.itemOpen;
-  if (!editable) {
-    return <div className="todo" style={{ alignItems: "flex-start" }}>
-      <div className={`todo-cb${row.state === "done" ? " done" : row.state === "exception" ? " exception" : ""}`}>{row.state === "done" ? "✓" : row.state === "exception" ? "!" : ""}</div>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div className={`todo-t${row.state === "done" ? " done" : ""}`}>{row.text}</div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 5, fontSize: 11.5, color: "var(--text2)" }}>
-          <span>{t.itemStatus}: {stateLabel}</span>
-          {row.assignee ? <span>{t.itemAssignee}: {row.assignee}</span> : null}
-        </div>
-        {row.state === "exception" && row.comment ? <div style={{ marginTop: 7, fontSize: 12, color: "var(--text2)" }}>{t.exceptionReason}: {row.comment}</div> : null}
-        {showAttachmentBox ? <>
-          <div style={{ marginTop: 12 }}><AttachmentField existing={kept} files={uploads} onExistingChange={setKept} onFilesChange={setUploads} onProcessingChange={setAttachmentsBusy} /></div>
-          <button type="button" className="btn btn-ghost" style={{ marginTop: 10 }} disabled={saving || attachmentsBusy} onClick={() => void submit()}>{saving ? t.loading : t.saveItem}</button>
-        </> : <AttachmentGallery attachments={row.attachments} />}
-      </div>
-    </div>;
-  }
+  const shownState = editable ? state : row.state;
+  const stateLabel = shownState === "done" ? t.itemDone : shownState === "exception" ? t.itemException : t.itemOpen;
+  const valueTitle = row.valueLabel || t.itemValue;
 
   return <div className="todo" style={{ alignItems: "flex-start", paddingBlock: 12 }}>
-    <div className={`todo-cb${state === "done" ? " done" : state === "exception" ? " exception" : ""}`}>{state === "done" ? "✓" : state === "exception" ? "!" : ""}</div>
+    <div className={`todo-cb${shownState === "done" ? " done" : shownState === "exception" ? " exception" : ""}`}>{shownState === "done" ? "✓" : shownState === "exception" ? "!" : ""}</div>
     <div style={{ flex: 1, minWidth: 0 }}>
-      <div className={`todo-t${state === "done" ? " done" : ""}`} style={{ marginBottom: 10 }}>{row.text}</div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
+      <div className={`todo-t${shownState === "done" ? " done" : ""}`} style={{ marginBottom: 10 }}>{row.text}</div>
+      {editable ? <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
         <label>
           <span className="field-lbl">{t.itemStatus}</span>
           <select className="field-select" value={state} disabled={saving} onChange={(event) => setState(event.target.value as PublicChecklistItem["state"])}>
@@ -820,13 +911,24 @@ function ChecklistItemEditor({
             {users.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
           </select>
         </label>
-      </div>
-      {state === "exception" ? <label style={{ display: "block", marginTop: 10 }}>
-        <span className="field-lbl">{t.exceptionReason}</span>
-        <textarea className="field-input" style={{ minHeight: 64, resize: "vertical" }} value={comment} disabled={saving} placeholder={t.exceptionReasonPlaceholder} onChange={(event) => setComment(event.target.value)} />
+      </div> : <div style={{ display: "flex", flexWrap: "wrap", gap: 8, fontSize: 11.5, color: "var(--text2)" }}>
+        <span>{t.itemStatus}: {stateLabel}</span>
+        {row.assignee ? <span>{t.itemAssignee}: {row.assignee}</span> : null}
+      </div>}
+      {hasValue ? <label style={{ display: "block", marginTop: 10 }}>
+        <span className="field-lbl">{valueTitle}{row.valueUnit && !range ? ` (${row.valueUnit})` : ""}</span>
+        {range ? <div style={{ fontSize: 12, color: "var(--text2)", marginBottom: 6 }}>{fill(t.itemValueTarget, { range })}</div> : null}
+        {editable ? <input className="field-input" style={{ marginBottom: 0, borderColor: outOfRange ? "var(--danger, #b42318)" : undefined }} value={recordedValue} disabled={saving} inputMode="decimal" onChange={(event) => setRecordedValue(event.target.value)} /> : <div style={{ fontSize: 13 }}>{row.recordedValue ? `${row.recordedValue}${row.valueUnit ? ` ${row.valueUnit}` : ""}` : "–"}</div>}
+        {invalidValue ? <div style={{ marginTop: 6, fontSize: 12, color: "var(--danger, #b42318)" }}>{t.itemValueInvalid}</div> : null}
+        {outOfRange ? <div style={{ marginTop: 6, fontSize: 12, color: "var(--danger, #b42318)" }}>{fill(t.itemValueOutOfRange, { range: range || row.valueUnit })}</div> : null}
       </label> : null}
-      <div style={{ marginTop: 12 }}><AttachmentField existing={kept} files={uploads} onExistingChange={setKept} onFilesChange={setUploads} onProcessingChange={setAttachmentsBusy} /></div>
-      <button type="button" className="btn btn-ghost" style={{ marginTop: 10 }} disabled={saving || attachmentsBusy} onClick={() => void submit()}>{saving ? t.loading : t.saveItem}</button>
+      {editable ? <label style={{ display: "block", marginTop: 10 }}>
+        <span className="field-lbl">{t.itemComment}{state === "exception" ? " *" : ""}</span>
+        <textarea className="field-input" style={{ minHeight: 64, resize: "vertical" }} value={comment} disabled={saving} placeholder={t.itemCommentPlaceholder} onChange={(event) => setComment(event.target.value)} />
+        {commentMissing ? <div style={{ marginTop: 6, fontSize: 12, color: "var(--danger, #b42318)" }}>{t.exceptionRequired}</div> : null}
+      </label> : row.comment ? <div style={{ marginTop: 7, fontSize: 12, color: "var(--text2)" }}>{t.itemComment}: {row.comment}</div> : null}
+      {showAttachmentBox || editable ? <div style={{ marginTop: 12 }}><AttachmentField label={t.itemPhoto} existing={kept} files={uploads} onExistingChange={(items) => { if (!saving) setKept(items); }} onFilesChange={(files) => { if (!saving) setUploads(files); }} onProcessingChange={setAttachmentsBusy} maxFiles={6} /></div> : <AttachmentGallery attachments={row.attachments} />}
+      {saving || attachmentsBusy || saved ? <div style={{ marginTop: 8, fontSize: 12, color: "var(--text3)" }}>{saving || attachmentsBusy ? t.itemSaving : t.itemSaved}</div> : null}
     </div>
   </div>;
 }
@@ -893,6 +995,7 @@ export function ChecklistDetailPage({ id }: { id: string }) {
           <div className="cb">
             {item.desc ? <div className="job-desc-preview" style={{ fontSize: 13, color: "var(--text2)", marginBottom: 14, lineHeight: 1.6 }} dangerouslySetInnerHTML={{ __html: richTextHtml(item.desc) }} /> : null}
             <AttachmentGallery attachments={item.attachments} />
+            {canWorkItems ? <div style={{ fontSize: 12, color: "var(--text2)", marginBottom: 10 }}>{t.itemAutosave}</div> : null}
             {canReorder && shownItems.length > 1 ? <div style={{ fontSize: 11.5, color: "var(--text3)", marginBottom: 8 }}>{t.dragItem}</div> : null}
             <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
               {shownItems.map((row, index) => (
@@ -916,7 +1019,7 @@ export function ChecklistDetailPage({ id }: { id: string }) {
                   >⋮⋮</span> : null}
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <ChecklistItemEditor
-                      key={`${row.id}:${row.state}:${row.comment}:${row.assigneeId}:${(row.attachments ?? []).map((file) => file.id).join(",")}`}
+                      key={row.id}
                       row={row}
                       users={users}
                       editable={canWorkItems}

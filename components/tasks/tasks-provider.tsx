@@ -5,6 +5,7 @@ import { useI18n } from "../i18n/i18n-provider";
 import { hotelLocalIso, readHotelTimeZone } from "../../lib/hotel/clock";
 import { periodicLastSevenDays } from "../../lib/tasks/periodic-week";
 import { isOffline } from "../../lib/pwa/offline";
+import type { ChecklistItemDraft } from "../../lib/checklists/item-value";
 import {
   type HotelDept,
   type HotelUser,
@@ -33,7 +34,7 @@ type TaskAttachmentInput = {
 type ChecklistInput = {
   title: string;
   desc: string;
-  items: string[];
+  items: ChecklistItemDraft[];
   assignType: "all" | "dept" | "person";
   departmentIds: string[];
   assigneeId: string;
@@ -54,6 +55,7 @@ type ChecklistInput = {
 type ChecklistItemInput = {
   state: "open" | "done" | "exception";
   comment: string;
+  recordedValue: string;
   assigneeId: string;
   keepAttachmentIds: string[];
   files: File[];
@@ -233,6 +235,7 @@ export function TasksProvider({ children }: { children: ReactNode }) {
     form.set("itemId", itemId);
     form.set("state", input.state);
     form.set("comment", input.comment);
+    form.set("recordedValue", input.recordedValue);
     form.set("assigneeId", input.assigneeId);
     form.set("keepAttachmentIds", JSON.stringify(input.keepAttachmentIds));
     for (const file of input.files) form.append("files", file);

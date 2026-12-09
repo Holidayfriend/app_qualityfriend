@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "../../app/generated/prisma/client";
 import { usersInDepartments } from "../users/memberships";
+import { checklistItemColumnSql } from "./item-columns";
 import { hotelTodayIso, isDueOn, isoDate, parseIsoDate } from "./recurrence";
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -121,6 +122,12 @@ export async function spawnRun(db: Db, original: Prisma.HotelChecklistGetPayload
           text: item.text,
           textDe: item.textDe,
           textIt: item.textIt,
+          valueLabel: item.valueLabel,
+          valueLabelDe: item.valueLabelDe,
+          valueLabelIt: item.valueLabelIt,
+          valueUnit: item.valueUnit,
+          valueMin: item.valueMin,
+          valueMax: item.valueMax,
           assigneeId: item.assigneeId,
           state: "OPEN",
         })),
@@ -150,6 +157,7 @@ export async function spawnIfDue(db: Db, original: Prisma.HotelChecklistGetPaylo
 
 export async function spawnAllHotelChecklists(prisma: PrismaClient, hotelTenantId?: string) {
   await prisma.$executeRawUnsafe(`ALTER TABLE "hotel_checklists" ADD COLUMN IF NOT EXISTS "due_time" VARCHAR(5) NOT NULL DEFAULT ''`);
+  for (const sql of checklistItemColumnSql) await prisma.$executeRawUnsafe(sql);
   const hotels = await prisma.hotelTenant.findMany({
     where: { isActive: true, ...(hotelTenantId ? { id: hotelTenantId } : {}) },
     select: { id: true, timeZone: true },

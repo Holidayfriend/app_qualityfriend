@@ -23,6 +23,11 @@ export type PublicChecklistItem = {
   text: string;
   state: "open" | "done" | "exception";
   comment: string;
+  valueLabel: string;
+  valueUnit: string;
+  valueMin: number | null;
+  valueMax: number | null;
+  recordedValue: string;
   assigneeId: string;
   assignee: string;
   attachments?: { id?: string; name: string; type: "photo"; url?: string }[];
@@ -125,7 +130,7 @@ export function seedTasks(locale: string): PublicTask[] {
 
 export function seedChecklists(locale: string): PublicChecklist[] {
   const wd = (days: number) => iso(days);
-  const item = (id: string, text: L, state: "open" | "done" | "exception" = "open") => ({ id, text: pick(text, locale), state, comment: "", assigneeId: "", assignee: "" });
+  const item = (id: string, text: L, state: "open" | "done" | "exception" = "open") => ({ id, text: pick(text, locale), state, comment: "", valueLabel: "", valueUnit: "", valueMin: null, valueMax: null, recordedValue: "", assigneeId: "", assignee: "" });
   return [
     {
       id: "cl-1", originalId: "", origin: "original", isOriginal: true, kind: "checklist", title: pick(copy.c1, locale), desc: "", status: "active", assignType: "dept",
@@ -156,7 +161,7 @@ export function seedChecklists(locale: string): PublicChecklist[] {
 }
 
 export function seedTemplates(locale: string): PublicChecklist[] {
-  const item = (id: string, text: string) => ({ id, text, state: "open" as const, comment: "", assigneeId: "", assignee: "" });
+  const item = (id: string, text: string) => ({ id, text, state: "open" as const, comment: "", valueLabel: "", valueUnit: "", valueMin: null, valueMax: null, recordedValue: "", assigneeId: "", assignee: "" });
   return [
     { id: "tpl-1", originalId: "", origin: "original", isOriginal: false, kind: "template", title: copy.tpl1[locale as keyof L] ?? copy.tpl1.en, desc: "", status: "active", assignType: "all", assignee: "", assigneeId: "", departmentId: "", dueType: "recurring", recurrence: "weekly", weekdays: ["mo"], dueIso: "", startIso: "", endIso: "", nextDue: "", nextDueIso: "", completedAt: "", completedBy: "", items: [item("t1a", copy.c1[locale as keyof L] ?? copy.c1.en), item("t1b", copy.c3[locale as keyof L] ?? copy.c3.en), item("t1c", copy.c4[locale as keyof L] ?? copy.c4.en)], progress: "0/3", completions: [] },
     { id: "tpl-2", originalId: "", origin: "original", isOriginal: false, kind: "template", title: copy.tpl2[locale as keyof L] ?? copy.tpl2.en, desc: "", status: "active", assignType: "dept", assignee: "", assigneeId: "", departmentId: "d-hk", dueType: "once", recurrence: "once", weekdays: [], dueIso: "", startIso: "", endIso: "", nextDue: "", nextDueIso: "", completedAt: "", completedBy: "", items: [item("t2a", copy.tpl2[locale as keyof L] ?? copy.tpl2.en)], progress: "0/1", completions: [] },

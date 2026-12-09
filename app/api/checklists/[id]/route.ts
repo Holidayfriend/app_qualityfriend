@@ -35,6 +35,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
         const result = await updateChecklistItem(actor, id, itemId, {
           state: form.get("state"),
           comment: form.get("comment"),
+          recordedValue: form.get("recordedValue"),
           assigneeId: form.get("assigneeId"),
         }, locale, form);
         if ("error" in result) return NextResponse.json(result, { status: result.error === "NOT_FOUND" ? 404 : 400 });
@@ -64,6 +65,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
       const result = await updateChecklistItem(actor, id, body.itemId, {
         state: body.state,
         comment: body.comment,
+        recordedValue: body.recordedValue,
         assigneeId: body.assigneeId,
       }, locale);
       if ("error" in result) return NextResponse.json(result, { status: result.error === "NOT_FOUND" ? 404 : 400 });

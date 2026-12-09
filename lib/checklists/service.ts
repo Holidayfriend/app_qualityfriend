@@ -16,6 +16,7 @@ import { translateChecklistFields } from "./translate";
 import { checklistDueTime } from "./due-time";
 import { ensureChecklistDueTime } from "./ensure-due-time";
 import { checklistCompletionError, checklistItemError, isChecklistItemState } from "./item-policy";
+import { normalizeRecordedValue, parseChecklistItems } from "./item-value";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const include = {
@@ -157,6 +158,11 @@ export function toPublicChecklist(row: Row, locale: string, today: string, timeZ
       text: pickLocalized(item.text, item.textDe, item.textIt, locale),
       state: item.state === "DONE" ? "done" : item.state === "EXCEPTION" ? "exception" : "open",
       comment: item.comment,
+      valueLabel: pickLocalized(item.valueLabel ?? "", item.valueLabelDe ?? "", item.valueLabelIt ?? "", locale),
+      valueUnit: item.valueUnit ?? "",
+      valueMin: item.valueMin ?? null,
+      valueMax: item.valueMax ?? null,
+      recordedValue: item.recordedValue ?? "",
       assigneeId: item.assigneeId || "",
       assignee: nameOf(item.assignee),
       attachments: item.attachments.map((file) => ({
@@ -192,11 +198,20 @@ function formValue(form: FormData, key: string) {
   return String(form.get(key) ?? "");
 }
 
+function parseJson(value: FormDataEntryValue | null): unknown {
+  if (typeof value !== "string" || !value.trim()) return [];
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return [];
+  }
+}
+
 function checklistBody(form: FormData): Record<string, unknown> {
   return {
     title: formValue(form, "title"),
     desc: formValue(form, "desc"),
-    items: parseJsonList(form.get("items")),
+    items: parseJson(form.get("items")),
     assignType: formValue(form, "assignType"),
     departmentId: formValue(form, "departmentId"),
     departmentIds: parseJsonList(form.get("departmentIds")),
@@ -283,8 +298,20 @@ async function parsedBody(actor: TasksActor, body: Record<string, unknown>, loca
   const assigneeId = assignType === "PERSON" ? await validUserId(actor.hotel_tenant_id, String(body.assigneeId ?? "")) : null;
   if (assignType === "DEPT" && !departmentIds.length) return { error: "INVALID" as const };
   if (assignType === "PERSON" && !assigneeId) return { error: "INVALID" as const };
-  const items = Array.isArray(body.items) ? body.items.map((item) => String(item ?? "").trim()).filter(Boolean).slice(0, 80) : [];
-  const locales = await translateChecklistFields(actor.hotel_tenant_id, locale, { title, desc: String(body.desc ?? ""), items });
+  const rawItems = parseChecklistItems(body.items);
+  const locales = await translateChecklistFields(actor.hotel_tenant_id, locale, {
+    title,
+    desc: String(body.desc ?? ""),
+    items: rawItems.map((item) => item.text),
+    valueLabels: rawItems.map((item) => item.valueLabel),
+  });
+  const itemSpecs = rawItems.map((item, index) => ({
+    text: locales.items[index],
+    valueLabel: locales.valueLabels[index],
+    valueUnit: item.valueUnit,
+    valueMin: item.valueMin,
+    valueMax: item.valueMax,
+  }));
   const weekdays = Array.isArray(body.weekdays) ? body.weekdays.map((item) => String(item)).filter((item) => ["mo", "tu", "we", "th", "fr", "sa", "su"].includes(item)) : [];
   return {
     kind,
@@ -307,7 +334,28 @@ async function parsedBody(actor: TasksActor, body: Record<string, unknown>, loca
     description: locales.desc.en,
     descriptionDe: locales.desc.de,
     descriptionIt: locales.desc.it,
-    itemLocales: locales.items,
+    itemSpecs,
+  };
+}
+
+function itemCreateData(item: {
+  text: { en: string; de: string; it: string };
+  valueLabel: { en: string; de: string; it: string };
+  valueUnit: string;
+  valueMin: number | null;
+  valueMax: number | null;
+}, index: number) {
+  return {
+    sortOrder: index,
+    text: item.text.en,
+    textDe: item.text.de,
+    textIt: item.text.it,
+    valueLabel: item.valueLabel.en,
+    valueLabelDe: item.valueLabel.de,
+    valueLabelIt: item.valueLabel.it,
+    valueUnit: item.valueUnit,
+    valueMin: item.valueMin,
+    valueMax: item.valueMax,
   };
 }
 
@@ -340,7 +388,7 @@ export async function createChecklist(actor: TasksActor, form: FormData, locale:
   const body = checklistBody(form);
   const parsed = await parsedBody(actor, body, locale);
   if ("error" in parsed) return parsed;
-  const { itemLocales, departmentIds, ...data } = parsed;
+  const { itemSpecs, departmentIds, ...data } = parsed;
   const files = await collectAttachments(form, actor.hotel_tenant_id);
   const { today, timeZone } = await hotelToday(actor);
   const row = await prisma.$transaction(async (tx) => {
@@ -351,14 +399,7 @@ export async function createChecklist(actor: TasksActor, form: FormData, locale:
         origin: "ORIGINAL",
         ...data,
         departments: { create: departmentIds.map((departmentId) => ({ departmentId })) },
-        items: {
-          create: itemLocales.map((item, index) => ({
-            sortOrder: index,
-            text: item.en,
-            textDe: item.de,
-            textIt: item.it,
-          })),
-        },
+        items: { create: itemSpecs.map(itemCreateData) },
       },
       include,
     });
@@ -397,7 +438,7 @@ export async function updateChecklist(actor: TasksActor, id: string, form: FormD
   const body = checklistBody(form);
   const parsed = await parsedBody(actor, body, locale);
   if ("error" in parsed) return parsed;
-  const { itemLocales, departmentIds, ...data } = parsed;
+  const { itemSpecs, departmentIds, ...data } = parsed;
   const files = await collectAttachments(form, actor.hotel_tenant_id, existing);
   const { today, timeZone } = await hotelToday(actor);
   const row = await prisma.$transaction(async (tx) => {
@@ -410,14 +451,7 @@ export async function updateChecklist(actor: TasksActor, id: string, form: FormD
           deleteMany: {},
           create: departmentIds.map((departmentId) => ({ departmentId })),
         },
-        items: {
-          create: itemLocales.map((item, index) => ({
-            sortOrder: index,
-            text: item.en,
-            textDe: item.de,
-            textIt: item.it,
-          })),
-        },
+        items: { create: itemSpecs.map(itemCreateData) },
       },
       include,
     });
@@ -472,9 +506,11 @@ async function collectItemAttachments(form: FormData | undefined, existing: { id
 export async function updateChecklistItem(actor: TasksActor, id: string, itemId: string, input: {
   state?: unknown;
   comment?: unknown;
+  recordedValue?: unknown;
   assigneeId?: unknown;
 }, locale: string, form?: FormData) {
   if (!isUuid(id) || !isUuid(itemId)) return { error: "NOT_FOUND" as const };
+  await ensureChecklistDueTime();
   const existing = await prisma.hotelChecklist.findFirst({ where: { id, ...visibleChecklistWhere(actor) }, include });
   if (!existing || existing.kind !== "CHECKLIST") return { error: "NOT_FOUND" as const };
   const item = existing.items.find((row) => row.id === itemId);
@@ -493,6 +529,8 @@ export async function updateChecklistItem(actor: TasksActor, id: string, itemId:
   const state = input.state === undefined ? currentState : input.state;
   if (!isChecklistItemState(state)) return { error: "INVALID_STATE" as const };
   const comment = input.comment === undefined ? item.comment : String(input.comment).trim().slice(0, 2000);
+  const recordedValue = input.recordedValue === undefined ? item.recordedValue : normalizeRecordedValue(input.recordedValue);
+  if (recordedValue == null) return { error: "INVALID_VALUE" as const };
   const validationError = checklistItemError({ state, comment });
   if (validationError) return { error: validationError };
 
@@ -508,7 +546,7 @@ export async function updateChecklistItem(actor: TasksActor, id: string, itemId:
   await prisma.$transaction(async (tx) => {
     await tx.hotelChecklistItem.update({
       where: { id: itemId },
-      data: { state: next, comment: state === "exception" ? comment : "", assigneeId },
+      data: { state: next, comment, recordedValue, assigneeId },
     });
     if (files.removed.length) await tx.hotelChecklistItemAttachment.deleteMany({ where: { itemId, id: { in: files.removed.map((file) => file.id) } } });
     if (files.saved.length) await tx.hotelChecklistItemAttachment.createMany({ data: files.saved.map((file) => ({ id: randomUUID(), itemId, ...file })) });
@@ -520,8 +558,8 @@ export async function updateChecklistItem(actor: TasksActor, id: string, itemId:
       entityId: id,
       changes: {
         itemId,
-        before: { state: item.state, comment: item.comment, assigneeId: item.assigneeId },
-        after: { state: next, comment: state === "exception" ? comment : "", assigneeId, attachmentsAdded: files.saved.length, attachmentsRemoved: files.removed.length },
+        before: { state: item.state, comment: item.comment, recordedValue: item.recordedValue, assigneeId: item.assigneeId },
+        after: { state: next, comment, recordedValue, assigneeId, attachmentsAdded: files.saved.length, attachmentsRemoved: files.removed.length },
       },
     });
   });
