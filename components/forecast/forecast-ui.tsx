@@ -71,6 +71,7 @@ const chipTone = {
   red: "bg-[#FEE2E2] text-[#DC2626]",
   amber: "bg-[#FEF3C7] text-[#D97706]",
   blue: "bg-[#DBEAFE] text-[#2563EB]",
+  neutral: "bg-[#F3F4F6] text-[#4B5563]",
 } as const;
 
 export function Chip({ tone, children }: { tone: keyof typeof chipTone; children: ReactNode }) {

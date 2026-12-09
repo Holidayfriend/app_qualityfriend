@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { accessibleModules } from "../../../lib/auth/module-access";
 import { getSessionUserId } from "../../../lib/auth/session";
 import { prisma } from "../../../lib/prisma";
-import { medianPrices } from "../../../lib/competitors/scrape";
+import { checkInDates, daysAheadList, medianPrices, scrapeDatesForHorizon } from "../../../lib/competitors/scrape";
+import { RATE_DAYS, importedRateDates } from "../../../lib/revenue/own-rates";
 import { listForecastNarrative } from "../../../lib/revenue/narratives";
 import { hasTrustedOrigin } from "../../../lib/security/request-origin";
 
@@ -33,13 +34,14 @@ function distance(value: unknown) {
 type DailyRow = { date: string; minPrice: number | null; maxPrice: number | null; adr: number | null; soldOut: boolean };
 
 // Per-day prices saved by the last scrape (today onwards). ADR = bookable quoted price; sold-out nights are marked.
-function dailyPrices(mentions: unknown, horizonDays = 14): DailyRow[] {
+function dailyPrices(mentions: unknown, horizonDays = 14, allowed: Set<string> | null = null): DailyRow[] {
   if (!Array.isArray(mentions)) return [];
   const today = new Date().toISOString().slice(0, 10);
   return mentions.flatMap((entry): DailyRow[] => {
     if (!entry || typeof entry !== "object") return [];
     const item = entry as { date?: unknown; price?: unknown; minPrice?: unknown; maxPrice?: unknown; soldOut?: unknown };
     if (typeof item.date !== "string" || item.date < today) return [];
+    if (allowed && !allowed.has(item.date)) return [];
     if (item.soldOut === true) return [{ date: item.date, minPrice: null, maxPrice: null, adr: null, soldOut: true }];
     const price = amount(item.minPrice ?? item.price);
     if (price === null) return [];
@@ -81,12 +83,16 @@ export async function GET() {
 
   const narrative = await listForecastNarrative(prisma, current.hotelTenantId);
   const horizon = settings.priceHorizonDays ?? 14;
+  const horizonDates = checkInDates(new Date(), daysAheadList(horizon)).map((stay) => stay.date);
+  const windowEnd = horizonDates[Math.min(horizonDates.length, RATE_DAYS) - 1];
+  const ownDates = horizonDates.length && windowEnd ? await importedRateDates(prisma, current.hotelTenantId, horizonDates[0], windowEnd) : [];
+  const allowed = new Set(scrapeDatesForHorizon(horizonDates, ownDates, RATE_DAYS));
   // Our own hotel is not a competitor, so it is left out of this list.
   return NextResponse.json({
     summary: narrative.competitor,
     hotels: rows.filter((row) => !row.name.startsWith("[OWN HOTEL] ")).map((row) => {
       const stars = Number(row.accommodationType);
-      const daily = dailyPrices(row.mentions, horizon);
+      const daily = dailyPrices(row.mentions, horizon, allowed);
       const bookable = daily.flatMap((day) => (day.adr == null ? [] : [day.adr]));
       // Min / max = lowest and highest bookable night; ADR = median of those nights.
       return {

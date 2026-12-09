@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { competitorsOnDate, dailyFromMentions, mean, median, soldOutFromMentions, weightedPrice } from "../lib/revenue/market-prices";
+import { competitorsOnDate, dailyFromMentions, mean, median, openDatesInWindow, soldOutFromMentions, weightedPrice } from "../lib/revenue/market-prices";
 
 const dates = new Set(["2026-11-24", "2026-11-25", "2026-11-26"]);
 
@@ -42,6 +42,13 @@ test("missing nights stay empty instead of filling with another day's ADR", () =
   ];
   assert.deepEqual(competitorsOnDate(competitors, "2026-11-25"), { avg: 801, low: 801, high: 801, count: 1, priced: 1, soldOut: 1 });
   assert.deepEqual(competitorsOnDate(competitors, "2026-11-24"), { avg: null, low: null, high: null, count: 0, priced: 0, soldOut: 0 });
+});
+
+test("nights without an own rate drop out of the window", () => {
+  const dates = ["2026-12-09", "2026-12-10", "2026-12-13"];
+  const own = new Map<string, number | null>([["2026-12-09", 380], ["2026-12-10", 390], ["2026-12-13", null]]);
+  assert.deepEqual(openDatesInWindow(dates, own), ["2026-12-09", "2026-12-10"]);
+  assert.deepEqual(openDatesInWindow(dates, new Map()), dates);
 });
 
 test("our price is the room-count weighted average of the categories that have a price", () => {

@@ -3,7 +3,8 @@ import type { Prisma } from "../../../../app/generated/prisma/client";
 import { accessibleModules } from "../../../../lib/auth/module-access";
 import { getSessionUserId } from "../../../../lib/auth/session";
 import { LocationLookupError, parseCompetitorSettings } from "../../../../lib/competitors/location";
-import { competitorNameKey, dailyMentions, matchStoredCompetitor, searchCompetitorHotels } from "../../../../lib/competitors/scrape";
+import { checkInDates, competitorNameKey, dailyMentions, daysAheadList, matchStoredCompetitor, scrapeDatesForHorizon, searchCompetitorHotels } from "../../../../lib/competitors/scrape";
+import { RATE_DAYS, importedRateDates } from "../../../../lib/revenue/own-rates";
 import { prisma } from "../../../../lib/prisma";
 import { hasTrustedOrigin } from "../../../../lib/security/request-origin";
 
@@ -55,6 +56,12 @@ export async function POST(request: Request) {
   if (missing.length) return NextResponse.json({ error: "MISSING_FIELDS", missing }, { status: 400 });
 
   const locationCode = hotel.competitorSettings!.locationCode!;
+  const horizonDays = hotel.competitorSettings?.priceHorizonDays ?? 14;
+  const horizonDates = checkInDates(new Date(), daysAheadList(horizonDays)).map((stay) => stay.date);
+  const windowEnd = horizonDates[Math.min(horizonDates.length, RATE_DAYS) - 1];
+  const ownDates = horizonDates.length && windowEnd ? await importedRateDates(prisma, current.hotelTenantId, horizonDates[0], windowEnd) : [];
+  const stayDates = scrapeDatesForHorizon(horizonDates, ownDates, RATE_DAYS);
+  if (!stayDates.length) return NextResponse.json({ added: 0, refreshed: 0, skipped: "CLOSED" });
   try {
     const found = await searchCompetitorHotels({
       locationCode,
@@ -64,7 +71,8 @@ export async function POST(request: Request) {
       streetAddress: hotel.streetAddress,
       hotelName,
       mustInclude: parsed.mustInclude,
-      horizonDays: hotel.competitorSettings?.priceHorizonDays ?? 14,
+      horizonDays,
+      stayDates,
       minStars: hotel.competitorSettings?.minStars ?? null,
     });
     const locationKey = String(locationCode);

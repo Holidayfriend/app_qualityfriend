@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useI18n } from "../i18n/i18n-provider";
 import { useToast } from "../ui/toast-provider";
+import { seasonOf, type SeasonKind } from "../../lib/budget/horizon";
 import { Card, DataTable, ForecastShell, Td, useForecast } from "./forecast-ui";
 
 type MonthRow = { year: number; month: number; occupancy: number; current: number | null; recommended: number | null; revenue: number; lastYearRevenue: number; vsLastYear: number | null };
@@ -22,6 +23,26 @@ function money(value: number, locale: string) {
 
 function daysInMonth(year: number, month: number) {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+function seasonGroups(months: MonthRow[]) {
+  const groups: Array<{ kind: SeasonKind; label: string; months: MonthRow[] }> = [];
+  for (const month of months) {
+    const season = seasonOf(month.year, month.month);
+    const last = groups[groups.length - 1];
+    if (!last || last.kind !== season.kind || last.label !== season.label) groups.push({ kind: season.kind, label: season.label, months: [month] });
+    else last.months.push(month);
+  }
+  return groups;
+}
+
+function groupTotals(months: MonthRow[]) {
+  const days = months.reduce((sum, row) => sum + daysInMonth(row.year, row.month), 0);
+  const occupancy = days > 0 ? Math.round(months.reduce((sum, row) => sum + row.occupancy * daysInMonth(row.year, row.month), 0) / days) : 0;
+  const revenue = months.reduce((sum, row) => sum + row.revenue, 0);
+  const lastYear = months.reduce((sum, row) => sum + row.lastYearRevenue, 0);
+  const change = lastYear > 0 ? Math.round(((revenue - lastYear) / lastYear) * 1000) / 10 : null;
+  return { occupancy, revenue, change };
 }
 
 function yearChange(value: number | null) {
@@ -123,7 +144,8 @@ export function DetailsView() {
   const totalChange = totalLastYear > 0 ? Math.round(((totalRevenue - totalLastYear) / totalLastYear) * 1000) / 10 : null;
   const totalRooms = budget.categories.reduce((sum, row) => sum + row.rooms, 0);
   const categoryOccupancy = totalRooms > 0 ? Math.round(budget.categories.reduce((sum, row) => sum + row.occupancy * row.rooms, 0) / totalRooms) : 0;
-  const titleYear = budget.year ?? new Date().getFullYear();
+  const groups = seasonGroups(budget.months);
+  const firstMonth = budget.months[0];
 
   return (
     <ForecastShell activeItem="budget">
@@ -137,19 +159,40 @@ export function DetailsView() {
         </button>
       </div>
       <div className="mb-[18px]">
-        <Card title={t.monthsTitle.replace("{year}", String(titleYear))} action={t.monthsBasis} flush>
+        <Card title={t.monthsTitle} action={t.monthsBasis} flush>
           <DataTable headers={[{ label: t.month }, { label: t.avgOccupancy }, { label: t.adrCurrent }, { label: t.adrRecommended }, { label: t.forecastRevenue }, { label: t.vsLastYear }]}>
-            {budget.months.map((month, index) => {
-              const change = yearChange(month.vsLastYear);
+            {groups.map((group) => {
+              const totals = groupTotals(group.months);
+              const seasonChange = yearChange(totals.change);
+              const seasonName = (group.kind === "winter" ? t.seasonWinter : t.seasonSummer).replace("{label}", group.label);
               return (
-                <tr key={`${month.year}-${month.month}`} className="group">
-                  <Td strong>{monthName(month.year, month.month)} {index === 0 ? <span className="font-normal">{t.running}</span> : null}</Td>
-                  <Td>{month.occupancy}%</Td>
-                  <Td>{euro(month.current)}</Td>
-                  <Td>{euro(month.recommended)}</Td>
-                  <Td>{money(month.revenue, locale)}</Td>
-                  <Td><span className={change.tone}>{change.text}</span></Td>
-                </tr>
+                <Fragment key={`${group.kind}-${group.label}`}>
+                  <tr>
+                    <td colSpan={6} className="border-b border-[var(--qf-border)] bg-[#EEF2FF] px-3 py-2 text-[12px] font-bold uppercase tracking-[.4px] text-[#3730A3]">{seasonName}</td>
+                  </tr>
+                  {group.months.map((month) => {
+                    const change = yearChange(month.vsLastYear);
+                    const running = firstMonth != null && month.year === firstMonth.year && month.month === firstMonth.month;
+                    return (
+                      <tr key={`${month.year}-${month.month}`} className="group">
+                        <Td strong>{monthName(month.year, month.month)} {month.year} {running ? <span className="font-normal">{t.running}</span> : null}</Td>
+                        <Td>{month.occupancy}%</Td>
+                        <Td>{euro(month.current)}</Td>
+                        <Td>{euro(month.recommended)}</Td>
+                        <Td>{money(month.revenue, locale)}</Td>
+                        <Td><span className={change.tone}>{change.text}</span></Td>
+                      </tr>
+                    );
+                  })}
+                  <tr className="bg-[#F9F8F6] font-bold">
+                    <Td strong>{t.seasonTotal}</Td>
+                    <Td>{totals.occupancy}%</Td>
+                    <Td>–</Td>
+                    <Td>–</Td>
+                    <Td strong>{money(totals.revenue, locale)}</Td>
+                    <Td><span className={`font-bold ${seasonChange.tone}`}>{seasonChange.text}</span></Td>
+                  </tr>
+                </Fragment>
               );
             })}
             {budget.months.length > 0 ? (

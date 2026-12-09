@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "../../app/generated/prisma/client";
 import { completeHotelChatJson } from "../ai/complete";
 import { weekDates } from "./daily-recommendations";
-import { loadMarketPrices } from "./market-prices";
+import { loadMarketPrices, stayIsOpen } from "./market-prices";
 
 export type NarrativeText = { en: string; de: string; it: string };
 
@@ -101,9 +101,9 @@ function priceFallback(days: number, occupancy: number | null, current: number |
   const recommendedText = recommended == null ? "–" : `${recommended}€`;
   const competitorText = competitor == null ? "–" : `${competitor}€`;
   return {
-    en: `Across the next ${days} days, average occupancy is ${occ}. The current average HP rate is ${currentText}, the recommended average rate is ${recommendedText} and the competitor public median is ${competitorText}.`,
-    de: `In den nächsten ${days} Tagen liegt die durchschnittliche Auslastung bei ${occ}. Der aktuelle HP-Durchschnittspreis ist ${currentText}, der empfohlene ${recommendedText} und der öffentliche Mitbewerber-Median ${competitorText}.`,
-    it: `Nei prossimi ${days} giorni l'occupazione media è ${occ}. Il prezzo medio HP attuale è ${currentText}, quello consigliato ${recommendedText} e la mediana pubblica dei concorrenti ${competitorText}.`,
+    en: `Across the ${days} open days in this window, average occupancy is ${occ}. The current average HP rate is ${currentText}, the recommended average rate is ${recommendedText} and the competitor public median is ${competitorText}.`,
+    de: `In den ${days} geöffneten Tagen dieses Zeitraums liegt die durchschnittliche Auslastung bei ${occ}. Der aktuelle HP-Durchschnittspreis ist ${currentText}, der empfohlene ${recommendedText} und der öffentliche Mitbewerber-Median ${competitorText}.`,
+    it: `Nei ${days} giorni aperti di questo periodo l'occupazione media è ${occ}. Il prezzo medio HP attuale è ${currentText}, quello consigliato ${recommendedText} e la mediana pubblica dei concorrenti ${competitorText}.`,
   };
 }
 
@@ -140,14 +140,18 @@ export async function generateForecastNarratives(prisma: PrismaClient, hotelTena
     orderBy: { stayDate: "asc" },
     select: { stayDate: true, occupancyPercent: true, currentRate: true, recommendedRate: true, competitorAvg: true, status: true },
   });
-  const days = rows.map((row) => ({
-    date: row.stayDate.toISOString().slice(0, 10),
-    occupancy: row.occupancyPercent,
-    current: money(row.currentRate),
-    recommended: money(row.recommendedRate),
-    competitorAvg: money(row.competitorAvg),
-    status: row.status,
-  }));
+  const days = rows.flatMap((row) => {
+    const current = money(row.currentRate);
+    if (!stayIsOpen(current)) return [];
+    return [{
+      date: row.stayDate.toISOString().slice(0, 10),
+      occupancy: row.occupancyPercent,
+      current,
+      recommended: money(row.recommendedRate),
+      competitorAvg: money(row.competitorAvg),
+      status: row.status,
+    }];
+  });
   const market = await loadMarketPrices(prisma, hotelTenantId, dates);
   const others = market.competitors.map((hotel) => ({
     name: hotel.name,
@@ -173,11 +177,11 @@ export async function generateForecastNarratives(prisma: PrismaClient, hotelTena
     "days that need an adjustment": days.filter((day) => day.status === "ADJUST").length,
     "days already at the right rate": days.filter((day) => day.status === "OPTIMAL").length,
   };
-  const price = await ask(prisma, hotelTenantId, { task: "Summarize the price recommendation for these days. Our rates are half board; competitor figures are the public median.", ...priceFacts }, priceFallback(days.length, priceFacts["average occupancy percent"], priceFacts["average current HP rate EUR"], priceFacts["average recommended rate EUR"], competitorMedian));
+  const price = await ask(prisma, hotelTenantId, { task: "Summarize the price recommendation for these open days only. Nights with no own rate are closed and are already left out of every average and of the day count. Our rates are half board; competitor figures are the public median.", ...priceFacts }, priceFallback(days.length, priceFacts["average occupancy percent"], priceFacts["average current HP rate EUR"], priceFacts["average recommended rate EUR"], competitorMedian));
   const closest = [...others].sort((left, right) => (left.distanceKm ?? 999) - (right.distanceKm ?? 999)).slice(0, 6);
   const ownRate = priceFacts["average current HP rate EUR"];
   const competitor = await ask(prisma, hotelTenantId, {
-    task: "In two sentences, compare our half-board (HP) average room price for the next 14 days with the public median of these competitors for 2 adults. Say that competitor prices are mostly B&B or room only. Name at most three hotels. Do not list every hotel.",
+    task: "In two sentences, compare our half-board (HP) average room price for the open days in this window with the public median of these competitors for 2 adults. Closed nights with no own rate are already left out. Say that competitor prices are mostly B&B or room only. Name at most three hotels. Do not list every hotel.",
     ourAverageHpRateEUR: ownRate,
     competitorCount: others.length,
     competitorPublicMedianEUR: competitorMedian,

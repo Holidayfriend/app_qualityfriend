@@ -118,6 +118,17 @@ export class RatesFileError extends Error {
   }
 }
 
+export async function importedRateDates(prisma: PrismaClient, hotelTenantId: string, fromIso: string, toIso: string) {
+  const rows = await prisma.ownRoomRate.findMany({
+    where: {
+      hotelTenantId,
+      rateDate: { gte: new Date(`${fromIso}T00:00:00.000Z`), lte: new Date(`${toIso}T00:00:00.000Z`) },
+    },
+    select: { rateDate: true },
+  });
+  return [...new Set(rows.map((row) => row.rateDate.toISOString().slice(0, 10)))];
+}
+
 export async function readRatesFile(base = ASA_FTP_BASE) {
   const url = new URL(RATES_FILE, base.endsWith("/") ? base : `${base}/`);
   let response: Response;

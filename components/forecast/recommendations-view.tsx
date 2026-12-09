@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { AiBanner, Card, Chip, DataTable, ForecastShell, Kpi, Td, useForecast } from "./forecast-ui";
 import { useI18n } from "../i18n/i18n-provider";
 
-type Status = "urgent" | "adjust" | "optimal";
+type Status = "urgent" | "adjust" | "optimal" | "closed";
 
 type Summary = { en: string; de: string; it: string };
 type Overview = {
@@ -17,7 +17,7 @@ type Overview = {
 };
 type Row = {
   date: string;
-  occupancy: number;
+  occupancy: number | null;
   current: number | null;
   recommended: number | null;
   competitorAvg: number | null;
@@ -25,7 +25,7 @@ type Row = {
   adopted: boolean;
 };
 
-const tone = { urgent: "red", adjust: "amber", optimal: "green" } as const;
+const tone = { urgent: "red", adjust: "amber", optimal: "green", closed: "neutral" } as const;
 const dayKeys = ["su", "mo", "tu", "we", "th", "fr", "sa"] as const;
 
 function shortDate(iso: string) {
@@ -120,7 +120,7 @@ export function RecommendationsView() {
       </AiBanner>
       <section className="mb-[22px] grid grid-cols-1 gap-3.5 sm:grid-cols-3">
         <Kpi label={t.occupancy} value={overview ? String(overview.occupancy) : "–"} suffix={overview ? "%" : undefined} sub={overview ? <><ChangeChip value={overview.occupancyVsLastYear} /> {t.vsLastYear}</> : t.notCalculated} />
-        <Kpi label={t.avgRate} value={overview?.current == null ? "–" : String(Math.round(overview.current))} suffix={overview?.recommended == null ? undefined : `→ ${Math.round(overview.recommended)}€`} sub={overview ? <Chip tone={gapTone(overview.current, overview.recommended)}>{t.potential.replace("{amount}", gapAmount(overview.current, overview.recommended))}</Chip> : t.notCalculated} />
+        <Kpi label={t.avgRate} value={overview?.current == null ? "–" : String(Math.round(overview.current))} suffix={overview?.recommended == null ? undefined : `→ ${Math.round(overview.recommended)}€`} sub={overview ? <span className="flex flex-col items-start gap-1"><Chip tone={gapTone(overview.current, overview.recommended)}>{t.potential.replace("{amount}", gapAmount(overview.current, overview.recommended))}</Chip><span>{t.avgRateNote}</span></span> : t.notCalculated} />
         <Kpi label={t.seasonForecast} value={overview ? seasonAmount(overview.seasonRevenue, locale) : "–"} suffix={overview ? "€" : undefined} sub={overview ? <><ChangeChip value={overview.seasonVsLastYear} /> {t.vsLastYear}</> : t.notCalculated} />
       </section>
       <section>
@@ -132,7 +132,7 @@ export function RecommendationsView() {
                 <tr key={row.date} className="group">
                   <Td>{shortDate(row.date)}</Td>
                   <Td>{t.days[day]}</Td>
-                  <Td>{row.occupancy}%</Td>
+                  <Td>{row.occupancy == null ? "–" : `${row.occupancy}%`}</Td>
                   <Td>{euro(row.current)}</Td>
                   <Td strong>{euro(row.recommended)}</Td>
                   <Td>{euro(row.competitorAvg)}</Td>
@@ -141,6 +141,7 @@ export function RecommendationsView() {
                     <input
                       type="checkbox"
                       checked={row.adopted}
+                      disabled={row.status === "closed"}
                       aria-label={`${t.adopted} ${shortDate(row.date)}`}
                       onChange={(event) => setAdopted(row.date, event.target.checked)}
                     />

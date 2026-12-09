@@ -12,6 +12,19 @@ function round2(value: number) {
   return Math.round(value * 100) / 100;
 }
 
+// A night the hotel is selling: it has its own imported rate. No rate means the hotel is closed.
+export function stayIsOpen(own: number | null | undefined) {
+  return typeof own === "number" && Number.isFinite(own) && own > 0;
+}
+
+// When this hotel has own rates, nights without one are closed and drop out of the window.
+// A hotel with no imported rates keeps every date, so a missing file is not treated as a closure.
+export function openDatesInWindow(dates: string[], ownByDate: ReadonlyMap<string, number | null>) {
+  const hasOwn = [...ownByDate.values()].some((price) => stayIsOpen(price));
+  if (!hasOwn) return dates;
+  return dates.filter((date) => stayIsOpen(ownByDate.get(date)));
+}
+
 export function mean(values: Array<number | null | undefined>) {
   const amounts = values.filter((value): value is number => typeof value === "number" && Number.isFinite(value));
   if (!amounts.length) return null;
@@ -164,23 +177,29 @@ export async function loadMarketPrices(prisma: PrismaClient, hotelTenantId: stri
       competitorSoldOut: market.soldOut,
     });
   }
-  const values = [...days.values()];
+  const hasOwn = [...days.values()].some((day) => stayIsOpen(day.own));
+  const openDates = new Set(openDatesInWindow(dates, new Map([...days.entries()].map(([date, day]) => [date, day.own]))));
+  const openValues = [...days.entries()].filter(([date]) => openDates.has(date)).map(([, day]) => day);
   return {
-    hasOwn: values.some((day) => day.own !== null),
-    hasCompetitors: values.some((day) => day.competitorCount > 0 || day.competitorSoldOut > 0),
+    hasOwn,
+    hasCompetitors: openValues.some((day) => day.competitorCount > 0 || day.competitorSoldOut > 0),
     days,
     categories: new Map([...byCategory.entries()].flatMap(([id, list]) => { const average = mean(list.map((item) => item.price)); return average === null ? [] : [[id, average] as const]; })),
     categoryDaily: byCategory,
-    // Market level = median of each day's competitor median (same idea as the hotel ADR column).
-    competitorAverage: median(values.map((day) => day.competitorAvg)),
-    competitors: competitors.map((competitor) => ({
-      name: competitor.name,
-      distanceKm: competitor.distanceKm,
-      rating: competitor.rating,
-      reviewCount: competitor.reviewCount,
-      averageRate: median([...competitor.days.values()]),
-      daysWithPrice: competitor.days.size,
-      daysSoldOut: competitor.soldOut.size,
-    })).filter((competitor) => competitor.daysWithPrice > 0 || competitor.daysSoldOut > 0),
+    // Market level = median of each open day's competitor median. Closed nights are left out.
+    competitorAverage: median(openValues.map((day) => day.competitorAvg)),
+    competitors: competitors.map((competitor) => {
+      const priced = [...competitor.days.entries()].filter(([date]) => openDates.has(date)).map(([, price]) => price);
+      const soldOut = [...competitor.soldOut].filter((date) => openDates.has(date));
+      return {
+        name: competitor.name,
+        distanceKm: competitor.distanceKm,
+        rating: competitor.rating,
+        reviewCount: competitor.reviewCount,
+        averageRate: median(priced),
+        daysWithPrice: priced.length,
+        daysSoldOut: soldOut.length,
+      };
+    }).filter((competitor) => competitor.daysWithPrice > 0 || competitor.daysSoldOut > 0),
   };
 }

@@ -102,6 +102,24 @@ export function checkInDates(now: Date, daysAhead: number[] = daysAheadList(), n
   });
 }
 
+function addIsoDays(iso: string, days: number) {
+  const [year, month, day] = iso.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+// Nights inside the own-rate window with no rate are closed and are not searched.
+// A hotel with no imported rates keeps the full horizon. Nights past the rate window are still searched.
+export function scrapeDatesForHorizon(horizonDates: string[], ownRateDates: string[], rateWindowDays = DEFAULT_HORIZON_DAYS) {
+  if (!ownRateDates.length || !horizonDates.length) return horizonDates;
+  const own = new Set(ownRateDates);
+  const window = new Set(horizonDates.slice(0, Math.min(horizonDates.length, Math.max(1, rateWindowDays))));
+  return horizonDates.filter((date) => !window.has(date) || own.has(date));
+}
+
+export function staysForDates(dates: string[], nights = NIGHTS) {
+  return dates.map((checkIn) => ({ checkIn, checkOut: addIsoDays(checkIn, nights), date: checkIn }));
+}
+
 export function selectHotels(
   batches: Array<{ date: string; items: HotelItem[] }>,
   origin: { latitude: number; longitude: number },
@@ -190,6 +208,7 @@ export async function searchCompetitorHotels(input: {
   hotelName: string;
   mustInclude: string[];
   horizonDays?: number;
+  stayDates?: string[];
   minStars?: number | null;
   now?: Date;
   sleep?: (ms: number) => Promise<void>;
@@ -199,7 +218,9 @@ export async function searchCompetitorHotels(input: {
   if (!login || !password) throw new LocationLookupError("CREDENTIALS_MISSING");
 
   const now = input.now ?? new Date();
-  const dates = checkInDates(now, daysAheadList(input.horizonDays ?? DEFAULT_HORIZON_DAYS));
+  const dates = input.stayDates?.length
+    ? staysForDates(input.stayDates)
+    : checkInDates(now, daysAheadList(input.horizonDays ?? DEFAULT_HORIZON_DAYS));
   const keywords = searchKeywords(input);
   const tasks = keywords.flatMap((keyword) => dates.map((stay) => ({
     task: {

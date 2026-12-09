@@ -3,7 +3,8 @@ import type { Prisma, PrismaClient } from "../../app/generated/prisma/client";
 import { completeHotelChatJson } from "../ai/complete";
 import { occupancyPercent } from "../housekeeping/dashboard-summary";
 import { fallbackRate, loadHotelAdr, weekDates } from "../revenue/daily-recommendations";
-import { loadMarketPrices, mean } from "../revenue/market-prices";
+import { loadMarketPrices, mean, openDatesInWindow } from "../revenue/market-prices";
+import { forecastMonths } from "./horizon";
 
 const bookedStatuses = new Set(["reserved", "roomfixed", "departed", "occupied"]);
 
@@ -20,11 +21,7 @@ export type BudgetStay = {
 type Bucket = { roomNights: Set<string>; nights: number; accommodation: number; revenue: number };
 
 export function seasonMonths(todayIso: string) {
-  const year = Number(todayIso.slice(0, 4));
-  const month = Number(todayIso.slice(5, 7));
-  const months: Array<{ year: number; month: number }> = [];
-  for (let current = month; current <= 12; current += 1) months.push({ year, month: current });
-  return months;
+  return forecastMonths(todayIso);
 }
 
 export function daysInMonth(year: number, month: number) {
@@ -199,7 +196,7 @@ async function recommendBudgetRates(prisma: PrismaClient, hotelTenantId: string,
     parsed = await completeHotelChatJson(prisma, hotelTenantId, [
       {
         role: "system",
-        content: "You recommend one average nightly room rate in EUR for each key. Use only the facts given and do not add any number that is not in the facts. Rows with kind \"month\" are whole months; rows with kind \"category\" are one room category. For a month, current is our average booked rate. For a category, current is our own imported room price for 2 adults (for the single room, for 1 adult) averaged over the next 14 days; dailyPrices are those prices per date, with lowestPriceNext14Days and highestPriceNext14Days. occupancy is the percent of rooms booked in the current month for that row and occupancyNext14DaysPercent is the percent booked over the next 14 days. context.next14Days describes the next 14 days for the whole hotel: ourAverageRate is our imported price, competitorAverage, competitorLowest and competitorHighest are competitor prices for 2 adults taken from competitorHotels hotels, wholeHotelRecommendedMovePercent is the change the daily AI recommendations already suggest for the whole hotel, and days gives the same facts per date (occupancy, our price, competitor prices and the daily recommended rate). hotelOccupancyThisMonthPercent is the whole hotel's occupancy this month. For months: raise the rate when occupancy is high and current is at or below competitorAverage, lower it slightly when occupancy is low and current is above competitorAverage, keep it close when occupancy is moderate. For categories: competitor prices are for typical rooms on the market and not for this category, so judge the category against our own prices and the whole-hotel picture. Start from wholeHotelRecommendedMovePercent applied to the category's current, move a little more when the category's occupancyNext14DaysPercent is above the hotel's occupancy and a little less when it is below, and stay within 5 percentage points of the whole-hotel move. If a value is null, ignore it. Return JSON only: {\"rates\":[{\"key\":\"2026-11\",\"rate\":380}]}. Include every key once. rate is a positive number.",
+        content: "You recommend one average nightly room rate in EUR for each key. Use only the facts given and do not add any number that is not in the facts. Rows with kind \"month\" are whole months; rows with kind \"category\" are one room category. For a month, current is our average booked rate. For a category, current is our own imported room price for 2 adults (for the single room, for 1 adult) averaged over the open days in the next 14 days; dailyPrices are those prices per date, with lowestPriceNext14Days and highestPriceNext14Days. occupancy is the percent of rooms booked in the current month for that row and occupancyNext14DaysPercent is the percent booked over the open days only. Dates with no own rate are closed and are omitted. context.next14Days describes the open days in the next 14 days for the whole hotel: ourAverageRate is our imported price, competitorAverage, competitorLowest and competitorHighest are competitor prices for 2 adults taken from competitorHotels hotels, wholeHotelRecommendedMovePercent is the change the daily AI recommendations already suggest for the whole hotel, and days gives the same facts per open date (occupancy, our price, competitor prices and the daily recommended rate). hotelOccupancyThisMonthPercent is the whole hotel's occupancy this month. For months: raise the rate when occupancy is high and current is at or below competitorAverage, lower it slightly when occupancy is low and current is above competitorAverage, keep it close when occupancy is moderate. For categories: competitor prices are for typical rooms on the market and not for this category, so judge the category against our own prices and the whole-hotel picture. Start from wholeHotelRecommendedMovePercent applied to the category's current, move a little more when the category's occupancyNext14DaysPercent is above the hotel's occupancy and a little less when it is below, and stay within 5 percentage points of the whole-hotel move. If a value is null, ignore it. Return JSON only: {\"rates\":[{\"key\":\"2026-11\",\"rate\":380}]}. Include every key once. rate is a positive number.",
       },
       { role: "user", content: JSON.stringify({ context, rows }) },
     ], { temperature: 0.2, timeoutMs: 60_000 });
@@ -222,8 +219,10 @@ export async function generateHotelBudget(prisma: PrismaClient, hotelTenantId: s
   const season = seasonMonths(todayIso);
   const year = season[0]?.year ?? Number(todayIso.slice(0, 4));
   const current = season[0] ?? { year, month: Number(todayIso.slice(5, 7)) };
-  const rangeStart = new Date(Date.UTC(year - 1, 0, 1));
-  const rangeEnd = new Date(Date.UTC(year + 1, 0, 1));
+  const last = season[season.length - 1] ?? current;
+  // From the same month last year through the end of the forward horizon, so January next year is included.
+  const rangeStart = new Date(Date.UTC(current.year - 1, current.month - 1, 1));
+  const rangeEnd = new Date(Date.UTC(last.year, last.month, 1));
   const windowDates = weekDates(todayIso);
   const [rooms, stays, rates, market, week] = await Promise.all([
     prisma.room.findMany({
@@ -259,7 +258,8 @@ export async function generateHotelBudget(prisma: PrismaClient, hotelTenantId: s
     spa: Number(stay.spaSale),
   }));
   const facts = summarizeStays(bookedStays);
-  const nightsNext14Days = bookedNightsInWindow(bookedStays, windowDates);
+  const sellingDates = openDatesInWindow(windowDates, new Map([...market.days.entries()].map(([date, day]) => [date, day.own])));
+  const nightsNext14Days = bookedNightsInWindow(bookedStays, sellingDates);
   const capacity = rooms.length;
   const monthFacts = season.map((item) => {
     const key = `${item.year}-${String(item.month).padStart(2, "0")}`;
@@ -286,7 +286,7 @@ export async function generateHotelBudget(prisma: PrismaClient, hotelTenantId: s
       category,
       roomCount,
       occupancy: Math.min(100, occupancyPercent(bucket?.roomNights.size ?? 0, roomCount * daysInMonth(current.year, current.month))),
-      occupancyNext14Days: Math.min(100, occupancyPercent(nightsNext14Days.get(category.id) ?? 0, roomCount * windowDates.length)),
+      occupancyNext14Days: Math.min(100, occupancyPercent(nightsNext14Days.get(category.id) ?? 0, roomCount * sellingDates.length)),
       currentAdr: money(imported),
       daily,
       revenue: money(bucket?.revenue ?? 0) ?? 0,
@@ -294,7 +294,10 @@ export async function generateHotelBudget(prisma: PrismaClient, hotelTenantId: s
   }).sort((left, right) => left.category.nameEn.localeCompare(right.category.nameEn));
   const shares = revenueShares(categoryFacts.map((item) => item.revenue));
   const weekByDate = new Map(week.map((row) => [isoDay(row.stayDate), row] as const));
-  const dayMarkets = [...market.days.values()];
+  const dayMarkets = sellingDates.flatMap((date) => {
+    const day = market.days.get(date);
+    return day ? [day] : [];
+  });
   const lows = dayMarkets.flatMap((day) => (day.competitorLow == null ? [] : [day.competitorLow]));
   const highs = dayMarkets.flatMap((day) => (day.competitorHigh == null ? [] : [day.competitorHigh]));
   const context: BudgetRateContext = {
@@ -305,7 +308,7 @@ export async function generateHotelBudget(prisma: PrismaClient, hotelTenantId: s
       competitorHighest: market.hasCompetitors && highs.length ? Math.max(...highs) : null,
       competitorHotels: market.hasCompetitors ? market.competitors.length : 0,
       wholeHotelRecommendedMovePercent: moveRatio == null ? null : Math.round((moveRatio - 1) * 1000) / 10,
-      days: windowDates.map((date) => {
+      days: sellingDates.map((date) => {
         const day = market.days.get(date);
         const row = weekByDate.get(date);
         return {

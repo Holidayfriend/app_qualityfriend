@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkInDates, daysAheadList, matchStoredCompetitor, searchKeywords, selectHotels } from "../lib/competitors/scrape";
+import { checkInDates, daysAheadList, matchStoredCompetitor, scrapeDatesForHorizon, searchKeywords, selectHotels } from "../lib/competitors/scrape";
 
 test("builds the three hotel searches from the saved city, address, and name", () => {
   assert.deepEqual(searchKeywords({
@@ -136,6 +136,18 @@ test("keeps min, max and ADR for every date", () => {
     { date: "2026-11-24", min: 160, max: 220, adr: 160 },
     { date: "2026-11-25", min: 200, max: 200, adr: 200 },
   ]);
+});
+
+test("closed nights inside the rate window are not scraped", () => {
+  const horizon = checkInDates(new Date("2026-12-09T12:00:00Z")).map((stay) => stay.date);
+  const own = ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"];
+  assert.deepEqual(scrapeDatesForHorizon(horizon, own, 14), own);
+  assert.deepEqual(scrapeDatesForHorizon(horizon, [], 14), horizon);
+  const longer = checkInDates(new Date("2026-12-09T12:00:00Z"), daysAheadList(16)).map((stay) => stay.date);
+  const scraped = scrapeDatesForHorizon(longer, own, 14);
+  assert.equal(scraped.includes("2026-12-13"), false);
+  assert.equal(scraped.includes("2026-12-23"), true);
+  assert.equal(scraped.includes("2026-12-24"), true);
 });
 
 test("check-in dates start with today", () => {

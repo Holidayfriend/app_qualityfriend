@@ -5,7 +5,7 @@ import { hotelLocalIso } from "../hotel/clock";
 import { occupancyPercent } from "../housekeeping/dashboard-summary";
 import { addDaysIso } from "../schedule/week";
 import { competitorHpEquivalent, DEFAULT_HALF_BOARD_PER_PERSON } from "./board";
-import { OWN_HOTEL_PREFIX, loadMarketPrices } from "./market-prices";
+import { OWN_HOTEL_PREFIX, loadMarketPrices, stayIsOpen } from "./market-prices";
 import { baselineRate, boundedRate, isWeekendStay, leadTimeDays } from "./pricing";
 
 export const REVENUE_WEEK_DAYS = 14;
@@ -14,7 +14,7 @@ export { OWN_HOTEL_PREFIX };
 const closedReservationStatuses: ReservationStatus[] = ["CANCELLED", "NO_SHOW"];
 const PICKUP_LOOKBACK_DAYS = 7;
 
-export type RevenueStatus = "URGENT" | "ADJUST" | "OPTIMAL";
+export type RevenueStatus = "URGENT" | "ADJUST" | "OPTIMAL" | "CLOSED";
 
 export type RevenueDayInput = {
   date: string;
@@ -56,11 +56,13 @@ export function splitHotelRates(rows: Array<{ name: string; adr: number | null }
   };
 }
 
-export function recommendationStatus(current: number | null, recommended: number | null): RevenueStatus {
-  if (current == null || recommended == null || current <= 0) return "ADJUST";
+export function recommendationStatus(current: number | null, recommended: number | null, leadDays = 99): RevenueStatus {
+  if (current == null || current <= 0) return "CLOSED";
+  if (recommended == null) return "ADJUST";
   const delta = (recommended - current) / current;
   if (Math.abs(delta) < 0.02) return "OPTIMAL";
-  if (delta >= 0.08) return "URGENT";
+  // Today and tomorrow are too close to change, so a large gap is not marked urgent.
+  if (delta >= 0.08 && leadDays > 1) return "URGENT";
   return "ADJUST";
 }
 
@@ -264,18 +266,20 @@ export async function generateHotelRevenueWeek(prisma: PrismaClient, hotelTenant
       weekend: isWeekendStay(date),
     };
   });
-  const recommended = await recommendRates(prisma, hotelTenantId, days);
+  const openDays = days.filter((day) => stayIsOpen(day.current));
+  const recommended = await recommendRates(prisma, hotelTenantId, openDays);
   const generatedAt = new Date();
   const snapshotDate = utcDay(startIso);
   await prisma.$transaction([
     ...days.map((day) => {
-      const recommendedRate = money(recommended.rates.get(day.date) ?? null);
+      const closed = !stayIsOpen(day.current);
+      const recommendedRate = closed ? null : money(recommended.rates.get(day.date) ?? null);
       const data = {
         occupancyPercent: day.occupancy,
         currentRate: money(day.current),
         recommendedRate,
-        competitorAvg: money(day.competitorAvg),
-        status: recommendationStatus(day.current, recommendedRate),
+        competitorAvg: closed ? null : money(day.competitorAvg),
+        status: closed ? "CLOSED" as const : recommendationStatus(day.current, recommendedRate, day.leadDays ?? 0),
         generatedAt,
       };
       return prisma.revenueDailyRecommendation.upsert({
@@ -300,17 +304,17 @@ export async function generateHotelRevenueWeek(prisma: PrismaClient, hotelTenant
         occupiedRooms: occupied.get(day.date) ?? 0,
         capacity,
         ownRate: money(day.current),
-        competitorMedian: money(day.competitorAvg),
-        competitorCount: day.competitorPricedThatNight ?? day.competitorCount ?? 0,
-        competitorSoldOut: day.competitorSoldOut ?? 0,
+        competitorMedian: stayIsOpen(day.current) ? money(day.competitorAvg) : null,
+        competitorCount: stayIsOpen(day.current) ? day.competitorPricedThatNight ?? day.competitorCount ?? 0 : 0,
+        competitorSoldOut: stayIsOpen(day.current) ? day.competitorSoldOut ?? 0 : 0,
       },
       update: {
         occupiedRooms: occupied.get(day.date) ?? 0,
         capacity,
         ownRate: money(day.current),
-        competitorMedian: money(day.competitorAvg),
-        competitorCount: day.competitorPricedThatNight ?? day.competitorCount ?? 0,
-        competitorSoldOut: day.competitorSoldOut ?? 0,
+        competitorMedian: stayIsOpen(day.current) ? money(day.competitorAvg) : null,
+        competitorCount: stayIsOpen(day.current) ? day.competitorPricedThatNight ?? day.competitorCount ?? 0 : 0,
+        competitorSoldOut: stayIsOpen(day.current) ? day.competitorSoldOut ?? 0 : 0,
       },
     })),
   ]);
@@ -338,6 +342,7 @@ export async function generateAllHotelRevenueWeeks(prisma: PrismaClient, hotelTe
 export function publicRevenueStatus(status: RevenueStatus) {
   if (status === "URGENT") return "urgent";
   if (status === "OPTIMAL") return "optimal";
+  if (status === "CLOSED") return "closed";
   return "adjust";
 }
 
@@ -346,7 +351,8 @@ export async function listCurrentRevenueWeek(prisma: PrismaClient, hotelTenantId
     where: { id: hotelTenantId },
     select: { timeZone: true },
   });
-  const dates = weekDates(hotelLocalIso(hotel?.timeZone));
+  const today = hotelLocalIso(hotel?.timeZone);
+  const dates = weekDates(today);
   const rows = await prisma.revenueDailyRecommendation.findMany({
     where: {
       hotelTenantId,
@@ -359,21 +365,28 @@ export async function listCurrentRevenueWeek(prisma: PrismaClient, hotelTenantId
       const value = row.generatedAt.toISOString();
       return !latest || value > latest ? value : latest;
     }, null),
-    rows: rows.map((row) => ({
-      date: isoDate(row.stayDate),
-      occupancy: row.occupancyPercent,
-      current: amount(row.currentRate),
-      recommended: amount(row.recommendedRate),
-      competitorAvg: amount(row.competitorAvg),
-      status: publicRevenueStatus(row.status),
-      adopted: row.adopted,
-    })),
+    rows: rows.map((row) => {
+      const current = amount(row.currentRate);
+      const closed = !stayIsOpen(current);
+      const date = isoDate(row.stayDate);
+      let status = closed ? "closed" as const : publicRevenueStatus(row.status);
+      if (status === "urgent" && leadTimeDays(today, date) <= 1) status = "adjust";
+      return {
+        date,
+        occupancy: closed ? null : row.occupancyPercent,
+        current,
+        recommended: closed ? null : amount(row.recommendedRate),
+        competitorAvg: closed ? null : amount(row.competitorAvg),
+        status,
+        adopted: row.adopted,
+      };
+    }),
   };
 }
 
 export async function setRevenueRecommendationAdopted(prisma: PrismaClient, hotelTenantId: string, date: string, adopted: boolean) {
   const result = await prisma.revenueDailyRecommendation.updateMany({
-    where: { hotelTenantId, stayDate: utcDay(date) },
+    where: { hotelTenantId, stayDate: utcDay(date), currentRate: { not: null }, status: { not: "CLOSED" } },
     data: { adopted },
   });
   return result.count > 0;

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bookedNightsInWindow, isOfferCategory, revenueShares, seasonMonths, sensibleCategoryRate, summarizeStays, yearOverYear } from "../lib/budget/summaries";
+import { forecastMonths, seasonOf } from "../lib/budget/horizon";
+import { bookedNightsInWindow, isOfferCategory, revenueShares, sensibleCategoryRate, summarizeStays, yearOverYear } from "../lib/budget/summaries";
 
 test("counts booked room-nights per category inside the 14-day window", () => {
   const stay = (roomNumber: string, categoryId: string | null, arrival: string, departure: string) => ({ roomNumber, categoryId, arrival, departure, accommodation: 0, additional: 0, spa: 0 });
@@ -30,11 +31,16 @@ test("Angebot is the offer category kept out of the budget table", () => {
   assert.equal(isOfferCategory(["Double", "Doppelzimmer", "Doppia"]), false);
 });
 
-test("rest of season runs from the current month through December", () => {
-  assert.deepEqual(seasonMonths("2026-11-09"), [
-    { year: 2026, month: 11 },
-    { year: 2026, month: 12 },
-  ]);
+test("the forecast runs 12 months ahead and groups them by season", () => {
+  const months = forecastMonths("2026-12-09");
+  assert.equal(months.length, 12);
+  assert.deepEqual(months[0], { year: 2026, month: 12 });
+  assert.deepEqual(months[1], { year: 2027, month: 1 });
+  assert.deepEqual(months[11], { year: 2027, month: 11 });
+  assert.deepEqual(seasonOf(2026, 12), { kind: "winter", label: "2026/27" });
+  assert.deepEqual(seasonOf(2027, 4), { kind: "winter", label: "2026/27" });
+  assert.deepEqual(seasonOf(2027, 5), { kind: "summer", label: "2027" });
+  assert.deepEqual(seasonOf(2027, 11), { kind: "winter", label: "2027/28" });
 });
 
 test("a stay splits its revenue across the months it covers", () => {
