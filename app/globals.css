@@ -307,7 +307,7 @@ button[data-chat-button="true"][data-unread]:not([data-unread=""])::after {
 .qf-dashboard a.ca { text-decoration:none }
 .qf-dashboard .cb { padding:16px 20px }
 .qf-dashboard .ai-banner { display:flex;align-items:center;gap:14px;padding:14px 20px;background:linear-gradient(135deg,#1e1b4b,#312e81);border-radius:var(--r);color:#fff;margin-bottom:18px;border:1px solid rgba(139,92,246,.3) }
-.qf-dashboard .ai-body { font-size:12.5px;opacity:.8;margin-top:3px;line-height:1.5 }
+.qf-dashboard .ai-body { font-size:12.5px;opacity:.8;margin-top:3px;line-height:1.5;overflow-wrap:anywhere }
 .qf-dashboard .ai-title { font-size:13.5px;font-weight:700 }
 .qf-dashboard .ai-btn { padding:7px 14px;background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.2);border-radius:7px;color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap }
 .qf-dashboard .al { display:flex;align-items:flex-start;gap:12px;padding:11px 0;border-bottom:1px solid var(--border) }
@@ -332,7 +332,7 @@ button[data-chat-button="true"][data-unread]:not([data-unread=""])::after {
 .qf-dashboard .ai-btn {font-family:Arial,sans-serif;line-height:normal}
 .qf-dashboard .ai-mark { font-size:22px;line-height:1;flex-shrink:0 }
 .qf-dashboard .ai-copy { flex:1;min-width:0 }
-.qf-dashboard .recruiting-ai-copy { flex:1 }
+.qf-dashboard .recruiting-ai-copy { flex:1;min-width:0 }
 .qf-dashboard .recruiting-jobs-mobile { display:none }
 .qf-dashboard .recruiting-campaigns-mobile { display:none }
 .qf-dashboard .recruiting-applications-mobile { display:none }

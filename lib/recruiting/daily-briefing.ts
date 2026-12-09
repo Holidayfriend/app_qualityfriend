@@ -1,31 +1,24 @@
 import type { PrismaClient } from "../../app/generated/prisma/client";
 import { completeHotelChatJson } from "../ai/complete";
+import { pickRecommendationBody } from "../ai/recommendation-body";
 import { saveHotelAiRecommendation } from "../ai/recommendation-store";
 import { hotelDayStart, hotelLocalIso, hotelTimeZone } from "../hotel/clock";
+import { briefingAcceptable, recruitingBriefingBodies, type BriefingJob, type BriefingPerson, type RecruitingBriefingFacts } from "./briefing-text";
 
 const DAY = 24 * 60 * 60 * 1000;
 
-type Facts = {
+type Facts = RecruitingBriefingFacts & {
   hotel: string;
   asOf: string;
-  activeJobs: Array<{ title: string; daysLive: number; clicks: number; applications: number }>;
-  draftJobs: number;
   archivedJobs: number;
-  applicationsToday: number;
-  applications7d: number;
-  byRecommendation: Record<string, number>;
   byStage: Record<string, number>;
-  pendingAi: number;
-  recommended: Array<{ name: string; job: string; score: number | null }>;
-  possible: Array<{ name: string; job: string; score: number | null }>;
-  needsReview: Array<{ name: string; job: string; score: number | null }>;
-  notAFit: Array<{ name: string; job: string; score: number | null }>;
-  invited: Array<{ name: string; job: string }>;
-  openOffers: Array<{ name: string; job: string }>;
+  needsReview: BriefingPerson[];
+  notAFit: BriefingPerson[];
+  invited: BriefingPerson[];
   hired7d: number;
   rejected7d: number;
-  quietJobs: Array<{ title: string; daysLive: number }>;
-  highClicksLowApps: Array<{ title: string; daysLive: number; clicks: number; applications: number }>;
+  quietJobs: BriefingJob[];
+  highClicksLowApps: BriefingJob[];
 };
 
 function daysBetween(from: Date, to: Date) {
@@ -44,7 +37,8 @@ export async function collectRecruitingFacts(prisma: PrismaClient, hotelTenantId
   const [jobs, applications] = await Promise.all([
     prisma.recruitingJob.findMany({
       where: { hotelTenantId },
-      select: { title: true, status: true, clickCount: true, createdAt: true, _count: { select: { applications: { where: { viaPublicPage: true } } } } },
+      orderBy: { title: "asc" },
+      select: { title: true, titleDe: true, titleIt: true, status: true, clickCount: true, createdAt: true, _count: { select: { applications: { where: { viaPublicPage: true } } } } },
     }),
     prisma.recruitingApplication.findMany({
       where: { hotelTenantId },
@@ -56,12 +50,14 @@ export async function collectRecruitingFacts(prisma: PrismaClient, hotelTenantId
         aiScore: true,
         aiRecommendation: true,
         createdAt: true,
-        job: { select: { title: true } },
+        job: { select: { title: true, titleDe: true, titleIt: true } },
       },
     }),
   ]);
   const activeJobs = jobs.filter((job) => job.status === "ACTIVE").map((job) => ({
     title: job.title,
+    titleDe: job.titleDe,
+    titleIt: job.titleIt,
     daysLive: daysBetween(job.createdAt, now),
     clicks: job.clickCount,
     applications: job._count.applications,
@@ -78,15 +74,13 @@ export async function collectRecruitingFacts(prisma: PrismaClient, hotelTenantId
       .filter((row) => row.aiRecommendation === value && row.stage === "NEW")
       .sort((left, right) => (right.aiScore ?? 0) - (left.aiScore ?? 0))
       .slice(0, 8)
-      .map((row) => ({ name: `${row.firstName} ${row.lastName}`.trim(), job: row.job.title, score: row.aiScore }));
-  const openOffers = applications
-    .filter((row) => row.stage === "OFFER")
+      .map((row) => ({ name: `${row.firstName} ${row.lastName}`.trim(), title: row.job.title, titleDe: row.job.titleDe, titleIt: row.job.titleIt, score: row.aiScore }));
+  const named = (stage: "OFFER" | "INVITED") => applications
+    .filter((row) => row.stage === stage)
     .slice(0, 8)
-    .map((row) => ({ name: `${row.firstName} ${row.lastName}`.trim(), job: row.job.title }));
-  const invited = applications
-    .filter((row) => row.stage === "INVITED")
-    .slice(0, 8)
-    .map((row) => ({ name: `${row.firstName} ${row.lastName}`.trim(), job: row.job.title }));
+    .map((row) => ({ name: `${row.firstName} ${row.lastName}`.trim(), title: row.job.title, titleDe: row.job.titleDe, titleIt: row.job.titleIt }));
+  const openOffers = named("OFFER");
+  const invited = named("INVITED");
   return {
     hotel: hotel?.hotelNameEn || hotel?.hotelNameDe || hotel?.hotelNameIt || "Hotel",
     asOf: hotelLocalIso(timeZone, now),
@@ -111,56 +105,17 @@ export async function collectRecruitingFacts(prisma: PrismaClient, hotelTenantId
   };
 }
 
-function clampBanner(value: string) {
-  const text = value.trim().replace(/\s+/g, " ");
-  if (!text) return "";
-  const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean).slice(0, 3);
-  return sentences.join(" ").slice(0, 420);
-}
-
 function isOpsBriefing(value: string) {
   if (!value || !/\d/.test(value)) return false;
   return !/join our team|don'?t miss|exciting opportunit|vibrant community|apply today|be part of|come work|we are hiring|bewirb dich|candidati oggi/i.test(value);
 }
 
-function namesLine(rows: Array<{ name: string; job: string; score?: number | null }>) {
-  return rows.slice(0, 2).map((row) => `${row.name} (${row.job}${row.score != null ? `, ${row.score}%` : ""})`).join("; ");
+function fallbackBodies(facts: Facts) {
+  return recruitingBriefingBodies(facts);
 }
 
-function fallbackBodies(facts: Facts) {
-  const rec = facts.byRecommendation.recommended || 0;
-  const possible = facts.byRecommendation.possible || 0;
-  const review = facts.byRecommendation.needsReview || 0;
-  const notFit = facts.byRecommendation.notAFit || 0;
-  const skipped = facts.byRecommendation.notAssessable || 0;
-  const names = namesLine(facts.recommended);
-  const maybe = namesLine(facts.possible);
-  const live = facts.activeJobs.slice(0, 3).map((job) => `${job.title} ${job.daysLive}d, ${job.applications} app(s)`).join("; ");
-  const quiet = facts.quietJobs.slice(0, 2).map((job) => `${job.title} (${job.daysLive}d)`).join("; ");
-  const offers = facts.openOffers.slice(0, 2).map((row) => `${row.name} / ${row.job}`).join("; ");
-  const whoEn = names ? `Interview first: ${names}.` : maybe ? `Worth a look: ${maybe}.` : "No AI-recommended applicants in New.";
-  const whoDe = names ? `Zuerst sprechen: ${names}.` : maybe ? `Anschauen: ${maybe}.` : "Keine KI-empfohlenen Bewerber in Neu.";
-  const whoIt = names ? `Colloquio prima: ${names}.` : maybe ? `Da valutare: ${maybe}.` : "Nessun candidato consigliato in Nuovi.";
-  const tailEn = quiet ? `No applications after 7+ days: ${quiet}.` : offers ? `Open offers waiting: ${offers}.` : facts.draftJobs ? `${facts.draftJobs} draft job(s) unpublished.` : "";
-  const tailDe = quiet ? `Keine Bewerbung nach 7+ Tagen: ${quiet}.` : offers ? `Offene Angebote: ${offers}.` : facts.draftJobs ? `${facts.draftJobs} Entwurf(e) unveröffentlicht.` : "";
-  const tailIt = quiet ? `Nessuna candidatura da 7+ giorni: ${quiet}.` : offers ? `Offerte aperte: ${offers}.` : facts.draftJobs ? `${facts.draftJobs} bozza/e non pubblicate.` : "";
-  return {
-    bodyEn: clampBanner([
-      `${facts.applicationsToday} new application(s) today, ${facts.applications7d} in 7 days. Live: ${live || "none"}.`,
-      `AI scores: ${rec} recommended, ${possible} acceptable, ${review} needs review, ${notFit} not a fit${skipped ? `, ${skipped} not assessable` : ""}${facts.pendingAi ? `, ${facts.pendingAi} pending` : ""}. ${whoEn}`,
-      tailEn,
-    ].filter(Boolean).join(" ")),
-    bodyDe: clampBanner([
-      `${facts.applicationsToday} neue Bewerbung(en) heute, ${facts.applications7d} in 7 Tagen. Aktiv: ${live || "keine"}.`,
-      `KI: ${rec} empfohlen, ${possible} akzeptabel, ${review} prüfen, ${notFit} nicht passend${skipped ? `, ${skipped} nicht bewertbar` : ""}${facts.pendingAi ? `, ${facts.pendingAi} offen` : ""}. ${whoDe}`,
-      tailDe,
-    ].filter(Boolean).join(" ")),
-    bodyIt: clampBanner([
-      `${facts.applicationsToday} candidatura/e oggi, ${facts.applications7d} in 7 giorni. Attivi: ${live || "nessuno"}.`,
-      `Punteggi IA: ${rec} consigliati, ${possible} accettabili, ${review} da rivedere, ${notFit} non adatti${skipped ? `, ${skipped} non valutabili` : ""}${facts.pendingAi ? `, ${facts.pendingAi} in attesa` : ""}. ${whoIt}`,
-      tailIt,
-    ].filter(Boolean).join(" ")),
-  };
+function languageOf(locale: string): "en" | "de" | "it" {
+  return locale === "de" || locale === "it" ? locale : "en";
 }
 
 function writeBodies(prisma: PrismaClient, hotelTenantId: string, bodies: { bodyEn: string; bodyDe: string; bodyIt: string }) {
@@ -178,13 +133,16 @@ export async function generateHotelRecruitingBriefing(prisma: PrismaClient, hote
       },
       {
         role: "user",
-        content: `Keep this as 2-3 short sentences of manager recommendations (counts, AI scores, who to interview, quiet jobs, open offers). Do not add new facts.\nReturn JSON: {"bodyEn":"...","bodyDe":"...","bodyIt":"..."}\n\nEnglish:\n${fallback.bodyEn}\n\nGerman:\n${fallback.bodyDe}\n\nItalian:\n${fallback.bodyIt}`,
+        content: `Keep this as short complete sentences for the manager (counts, AI scores, who to interview, every active listing, open offers). There are ${facts.activeJobs.length} active listings. Copy that count and every job title exactly in its own language. Do not translate, rename, or drop a title. Finish every sentence.\nReturn JSON: {"bodyEn":"...","bodyDe":"...","bodyIt":"..."}\n\nEnglish:\n${fallback.bodyEn}\n\nGerman:\n${fallback.bodyDe}\n\nItalian:\n${fallback.bodyIt}`,
       },
     ]);
-    const bodyEn = clampBanner(typeof parsed?.bodyEn === "string" ? parsed.bodyEn : "");
-    const bodyDe = clampBanner(typeof parsed?.bodyDe === "string" ? parsed.bodyDe : "");
-    const bodyIt = clampBanner(typeof parsed?.bodyIt === "string" ? parsed.bodyIt : "");
+    const bodyEn = typeof parsed?.bodyEn === "string" ? parsed.bodyEn.trim() : "";
+    const bodyDe = typeof parsed?.bodyDe === "string" ? parsed.bodyDe.trim() : "";
+    const bodyIt = typeof parsed?.bodyIt === "string" ? parsed.bodyIt.trim() : "";
     const bodies = isOpsBriefing(bodyEn) && isOpsBriefing(bodyDe) && isOpsBriefing(bodyIt)
+      && briefingAcceptable(bodyEn, facts.activeJobs, "en")
+      && briefingAcceptable(bodyDe, facts.activeJobs, "de")
+      && briefingAcceptable(bodyIt, facts.activeJobs, "it")
       ? { bodyEn, bodyDe, bodyIt }
       : fallback;
     await writeBodies(prisma, hotelTenantId, bodies);
@@ -193,4 +151,21 @@ export async function generateHotelRecruitingBriefing(prisma: PrismaClient, hote
     await writeBodies(prisma, hotelTenantId, fallback);
     return { hotelTenantId, usedModel: false };
   }
+}
+
+export async function currentRecruitingBriefing(prisma: PrismaClient, hotelTenantId: string, locale: string) {
+  const facts = await collectRecruitingFacts(prisma, hotelTenantId);
+  const bodies = recruitingBriefingBodies(facts);
+  const lang = languageOf(locale);
+  const fallback = lang === "de" ? bodies.bodyDe : lang === "it" ? bodies.bodyIt : bodies.bodyEn;
+  try {
+    const row = await prisma.hotelAiRecommendation.findUnique({
+      where: { hotelTenantId_place: { hotelTenantId, place: "RECRUITING" } },
+    });
+    const stored = row ? pickRecommendationBody(row, lang) : "";
+    if (stored && briefingAcceptable(stored, facts.activeJobs, lang)) return stored;
+  } catch {
+    return fallback;
+  }
+  return fallback;
 }
