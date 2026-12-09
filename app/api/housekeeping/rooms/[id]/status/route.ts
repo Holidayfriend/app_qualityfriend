@@ -4,7 +4,7 @@ import { recordAuditLog } from "../../../../../../lib/audit/audit-service";
 import { hotelTimeZone } from "../../../../../../lib/hotel/clock";
 import { housekeepingAccess } from "../../../../../../lib/housekeeping/access";
 import { canMutateRoomState } from "../../../../../../lib/housekeeping/room-access-policy";
-import { noServiceAfterSave } from "../../../../../../lib/housekeeping/room-flags";
+import { assignmentCompletionForCleanliness, noServiceAfterSave } from "../../../../../../lib/housekeeping/room-flags";
 import { getSessionUserId } from "../../../../../../lib/auth/session";
 import { prisma } from "../../../../../../lib/prisma";
 
@@ -62,11 +62,12 @@ export async function PATCH(request: Request, context: Context) {
       ON CONFLICT (hotel_tenant_id,room_id) DO UPDATE SET cleanliness=EXCLUDED.cleanliness,breakfast_in_room=EXCLUDED.breakfast_in_room,do_not_disturb=EXCLUDED.do_not_disturb,no_service=EXCLUDED.no_service,is_urgent=COALESCE(${body.isUrgent ?? null}::boolean,room_operational_states.is_urgent),
       guest_cleaning_preference=COALESCE(${body.guestCleaningPreference ?? null}::text,room_operational_states.guest_cleaning_preference),
       last_cleaned_at=CASE WHEN EXCLUDED.cleanliness='CLEAN' THEN NOW() ELSE room_operational_states.last_cleaned_at END,updated_at=NOW()`;
-    if (target === "CLEAN") await tx.$executeRaw`UPDATE housekeeping_room_assignments SET completed_at=COALESCE(completed_at,NOW()),updated_at=NOW()
-      WHERE hotel_tenant_id=${user.hotelTenantId}::uuid AND room_id=${room.id}::uuid AND work_date=${workDate}::date AND assigned_to_id IS NOT NULL`;
-    else if (target === "DIRTY" || target === "CLEANING" || target === "UNKNOWN") await tx.$executeRaw`UPDATE housekeeping_room_assignments SET completed_at=NULL,updated_at=NOW()
+    const completion = assignmentCompletionForCleanliness(target);
+    if (completion === "finished") await tx.$executeRaw`UPDATE housekeeping_room_assignments SET completed_at=COALESCE(completed_at,NOW()),updated_at=NOW()
+      WHERE hotel_tenant_id=${user.hotelTenantId}::uuid AND room_id=${room.id}::uuid AND work_date=${workDate}::date AND completed_at IS NULL`;
+    else if (completion === "open") await tx.$executeRaw`UPDATE housekeeping_room_assignments SET completed_at=NULL,updated_at=NOW()
       WHERE hotel_tenant_id=${user.hotelTenantId}::uuid AND room_id=${room.id}::uuid AND work_date=${workDate}::date AND completed_at IS NOT NULL`;
-    await recordAuditLog(tx, { module: "housekeeping", hotelTenantId: user.hotelTenantId, actorId: user.id, action: "STATUS_CHANGE", entityType: "ROOM", entityId: room.id, changes: { roomNumber: room.number, workDate, before, after: { cleanliness: target, breakfastInRoom: body.breakfastInRoom, doNotDisturb: body.doNotDisturb, noService, isUrgent: body.isUrgent ?? before?.isUrgent ?? false, guestCleaningPreference: body.guestCleaningPreference ?? before?.guestCleaningPreference ?? "DAILY" }, assignmentCompleted: target === "CLEAN" } });
+    await recordAuditLog(tx, { module: "housekeeping", hotelTenantId: user.hotelTenantId, actorId: user.id, action: "STATUS_CHANGE", entityType: "ROOM", entityId: room.id, changes: { roomNumber: room.number, workDate, before, after: { cleanliness: target, breakfastInRoom: body.breakfastInRoom, doNotDisturb: body.doNotDisturb, noService, isUrgent: body.isUrgent ?? before?.isUrgent ?? false, guestCleaningPreference: body.guestCleaningPreference ?? before?.guestCleaningPreference ?? "DAILY" }, assignmentCompleted: completion === "finished" } });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   return Response.json({ success: true, status });
 }
