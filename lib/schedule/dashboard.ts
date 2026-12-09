@@ -35,7 +35,7 @@ export async function listOnDutyToday(hotelTenantId: string, workDate: string) {
     where: {
       hotelTenantId,
       workDate: day,
-      user: { isDeleted: false, isActive: true },
+      user: { isDeleted: false, isActive: true, isEmployee: true },
     },
     select: {
       userId: true,

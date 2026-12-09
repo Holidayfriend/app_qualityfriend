@@ -17,7 +17,7 @@ export async function GET(request: Request) {
       select: { id: true, nameEn: true, nameDe: true, nameIt: true },
     }),
     prisma.user.findMany({
-      where: { hotelTenantId: actor.hotel_tenant_id, isDeleted: false, isActive: true },
+      where: { hotelTenantId: actor.hotel_tenant_id, isDeleted: false, isActive: true, isEmployee: true },
       orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
       select: {
         id: true,

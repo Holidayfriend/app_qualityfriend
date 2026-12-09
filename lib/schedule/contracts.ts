@@ -21,7 +21,7 @@ export async function saveScheduleContracts(actor: ScheduleActor, rows: unknown)
   }
   const pending = [...unique.values()];
   const users = await prisma.user.findMany({
-    where: { hotelTenantId: actor.hotel_tenant_id, id: { in: pending.map((row) => row.userId) }, isActive: true, isDeleted: false },
+    where: { hotelTenantId: actor.hotel_tenant_id, id: { in: pending.map((row) => row.userId) }, isActive: true, isDeleted: false, isEmployee: true },
     select: { id: true },
   });
   if (users.length !== pending.length) return { error: "INVALID_CONTRACT" as const };
@@ -29,7 +29,7 @@ export async function saveScheduleContracts(actor: ScheduleActor, rows: unknown)
   await prisma.$transaction(async (tx) => {
     for (const row of pending) {
       await tx.user.updateMany({
-        where: { id: row.userId, hotelTenantId: actor.hotel_tenant_id, isActive: true, isDeleted: false },
+        where: { id: row.userId, hotelTenantId: actor.hotel_tenant_id, isActive: true, isDeleted: false, isEmployee: true },
         data: {
           contractDaysPerWeek: row.days,
           contractHoursPerWeek: row.hours == null ? null : row.hours.toFixed(2),

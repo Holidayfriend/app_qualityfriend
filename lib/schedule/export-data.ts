@@ -41,7 +41,7 @@ export async function buildScheduleExport(input: {
   const toDate = new Date(`${to}T00:00:00.000Z`);
   const [users, shifts, approvedAbsences] = await Promise.all([
     prisma.user.findMany({
-      where: { hotelTenantId: actor.hotel_tenant_id, isDeleted: false, isActive: true },
+      where: { hotelTenantId: actor.hotel_tenant_id, isDeleted: false, isActive: true, isEmployee: true },
       orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
       select: {
         id: true,

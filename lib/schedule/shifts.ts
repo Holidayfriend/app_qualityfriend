@@ -380,7 +380,7 @@ export async function countShiftDrafts(actor: ScheduleActor) {
   if (!actor.canManage) return 0;
   await ensureShiftTable();
   try {
-    return await prisma.hotelShiftDraft.count({ where: { hotelTenantId: actor.hotel_tenant_id } });
+    return await prisma.hotelShiftDraft.count({ where: { hotelTenantId: actor.hotel_tenant_id, user: { isEmployee: true } } });
   } catch {
     return 0;
   }
@@ -399,7 +399,7 @@ export async function listSevenDayWarnings(actor: ScheduleActor, weekStart: stri
   const from = new Date(`${addDaysIso(monday, -6)}T00:00:00.000Z`);
   const to = new Date(`${addDaysIso(monday, 12)}T00:00:00.000Z`);
   const published = await prisma.hotelShift.findMany({
-    where: { hotelTenantId: actor.hotel_tenant_id, workDate: { gte: from, lte: to }, kind: "WORK" },
+    where: { hotelTenantId: actor.hotel_tenant_id, workDate: { gte: from, lte: to }, kind: "WORK", user: { isEmployee: true } },
     select: { userId: true, workDate: true },
   });
   return sevenDayWorkWarnings(
@@ -418,7 +418,7 @@ export async function listShiftsInRange(actor: ScheduleActor, fromIso: string, t
     updatedBy: { select: { firstName: true, lastName: true } },
   };
   const published = await prisma.hotelShift.findMany({
-    where: { hotelTenantId: actor.hotel_tenant_id, workDate: { gte: from, lte: to } },
+    where: { hotelTenantId: actor.hotel_tenant_id, workDate: { gte: from, lte: to }, user: { isEmployee: true, isDeleted: false } },
     include,
   });
   if (!actor.canManage) return published.map((row) => asPublic(row, locale, false));
@@ -426,7 +426,7 @@ export async function listShiftsInRange(actor: ScheduleActor, fromIso: string, t
   let drafts: Awaited<ReturnType<typeof prisma.hotelShiftDraft.findMany>> = [];
   try {
     drafts = await prisma.hotelShiftDraft.findMany({
-      where: { hotelTenantId: actor.hotel_tenant_id, workDate: { gte: from, lte: to } },
+      where: { hotelTenantId: actor.hotel_tenant_id, workDate: { gte: from, lte: to }, user: { isEmployee: true, isDeleted: false } },
       include,
     });
   } catch {
@@ -449,13 +449,17 @@ export async function copyWeekShifts(actor: ScheduleActor, fromWeekStart: string
   const from = new Date(`${sourceMonday}T00:00:00.000Z`);
   const to = new Date(`${addDaysIso(sourceMonday, 6)}T00:00:00.000Z`);
   const cells = await prisma.$transaction(async (tx) => {
+    const staffIds = new Set((await tx.user.findMany({
+      where: { hotelTenantId: actor.hotel_tenant_id, isEmployee: true, isDeleted: false },
+      select: { id: true },
+    })).map((row) => row.id));
     const published = await tx.hotelShift.findMany({
-      where: { hotelTenantId: actor.hotel_tenant_id, workDate: { gte: from, lte: to } },
+      where: { hotelTenantId: actor.hotel_tenant_id, workDate: { gte: from, lte: to }, userId: { in: [...staffIds] } },
     });
     let drafts: typeof published = [];
     try {
       drafts = await tx.hotelShiftDraft.findMany({
-        where: { hotelTenantId: actor.hotel_tenant_id, workDate: { gte: from, lte: to } },
+        where: { hotelTenantId: actor.hotel_tenant_id, workDate: { gte: from, lte: to }, userId: { in: [...staffIds] } },
       }) as typeof published;
     } catch {
       drafts = [];
@@ -494,8 +498,12 @@ export async function publishWeekShifts(actor: ScheduleActor, weekStart: string)
   const to = new Date(`${addDaysIso(monday, 6)}T00:00:00.000Z`);
   await ensureShiftTable();
   const result = await prisma.$transaction(async (tx) => {
+    const staffIds = new Set((await tx.user.findMany({
+      where: { hotelTenantId: actor.hotel_tenant_id, isEmployee: true, isDeleted: false },
+      select: { id: true },
+    })).map((row) => row.id));
     const drafts = await tx.hotelShiftDraft.findMany({
-      where: { hotelTenantId: actor.hotel_tenant_id, workDate: { gte: from, lte: to } },
+      where: { hotelTenantId: actor.hotel_tenant_id, workDate: { gte: from, lte: to }, userId: { in: [...staffIds] } },
     });
     if (!drafts.length) return { cells: 0, employees: 0 };
     for (const draft of drafts) {
@@ -558,7 +566,7 @@ export async function saveShiftAssignment(actor: ScheduleActor, body: Record<str
   const date = typeof body.date === "string" ? body.date : "";
   if (!UUID.test(userId) || !DATE.test(date)) return { error: "INVALID" as const };
   const employee = await prisma.user.findFirst({
-    where: { id: userId, hotelTenantId: actor.hotel_tenant_id, isDeleted: false, isActive: true },
+    where: { id: userId, hotelTenantId: actor.hotel_tenant_id, isDeleted: false, isActive: true, isEmployee: true },
     select: { id: true },
   });
   if (!employee) return { error: "INVALID" as const };
@@ -668,7 +676,7 @@ export async function saveAiDrafts(actor: ScheduleActor, rows: { userId: string;
   const templateIds = [...new Set(pending.map((row) => row.templateId).filter(Boolean))];
   const [employees, templates] = await Promise.all([
     prisma.user.findMany({
-      where: { hotelTenantId: actor.hotel_tenant_id, id: { in: userIds }, isActive: true, isDeleted: false },
+      where: { hotelTenantId: actor.hotel_tenant_id, id: { in: userIds }, isActive: true, isDeleted: false, isEmployee: true },
       select: { id: true },
     }),
     templateIds.length

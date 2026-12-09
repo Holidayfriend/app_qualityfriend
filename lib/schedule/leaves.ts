@@ -126,8 +126,8 @@ export async function listAbsences(actor: ScheduleActor, locale: string) {
   await ensureTable();
   const rows = await prisma.hotelLeaveRequest.findMany({
     where: actor.canManage
-      ? { hotelTenantId: actor.hotel_tenant_id }
-      : { hotelTenantId: actor.hotel_tenant_id, OR: [{ userId: actor.id }, { createdById: actor.id }, { swapWithUserId: actor.id }] },
+      ? { hotelTenantId: actor.hotel_tenant_id, user: { isEmployee: true } }
+      : { hotelTenantId: actor.hotel_tenant_id, user: { isEmployee: true }, OR: [{ userId: actor.id }, { createdById: actor.id }, { swapWithUserId: actor.id }] },
     include: leaveInclude,
     orderBy: [{ createdAt: "desc" }],
   });
@@ -141,7 +141,7 @@ export async function createAbsence(actor: ScheduleActor, body: Record<string, u
   if (!actor.canManage) userId = actor.id;
   if (!UUID.test(userId)) return { error: "INVALID" as const };
   const employee = await prisma.user.findFirst({
-    where: { id: userId, hotelTenantId: actor.hotel_tenant_id, isDeleted: false, isActive: true },
+    where: { id: userId, hotelTenantId: actor.hotel_tenant_id, isDeleted: false, isActive: true, isEmployee: true },
     select: { id: true, firstName: true, lastName: true },
   });
   if (!employee) return { error: "INVALID" as const };
@@ -165,7 +165,7 @@ export async function createAbsence(actor: ScheduleActor, body: Record<string, u
     const partnerId = typeof body.swapWithUserId === "string" ? body.swapWithUserId : "";
     if (!UUID.test(partnerId) || partnerId === userId) return { error: "INVALID_SWAP_PARTNER" as const };
     const partner = await prisma.user.findFirst({
-      where: { id: partnerId, hotelTenantId: actor.hotel_tenant_id, isDeleted: false, isActive: true },
+      where: { id: partnerId, hotelTenantId: actor.hotel_tenant_id, isDeleted: false, isActive: true, isEmployee: true },
       select: { id: true, firstName: true, lastName: true },
     });
     if (!partner) return { error: "INVALID_SWAP_PARTNER" as const };

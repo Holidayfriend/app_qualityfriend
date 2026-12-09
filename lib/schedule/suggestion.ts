@@ -61,7 +61,7 @@ export async function refreshScheduleSuggestion(actor: ScheduleActor, weekStart:
   const priorEnd = addDaysIso(monday, -1);
   const [users, shifts, priorRows, nextRows, history, absences, templates, stays] = await Promise.all([
     prisma.user.findMany({
-      where: { hotelTenantId: actor.hotel_tenant_id, isActive: true, isDeleted: false },
+      where: { hotelTenantId: actor.hotel_tenant_id, isActive: true, isDeleted: false, isEmployee: true },
       orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
       select: {
         id: true, firstName: true, lastName: true, departmentId: true, contractDaysPerWeek: true, contractHoursPerWeek: true,
@@ -77,6 +77,7 @@ export async function refreshScheduleSuggestion(actor: ScheduleActor, weekStart:
         hotelTenantId: actor.hotel_tenant_id,
         kind: "WORK",
         workDate: { gte: parseIsoDate(historyStart), lt: parseIsoDate(monday) },
+        user: { isEmployee: true },
       },
       select: { userId: true, workDate: true, startTime: true, endTime: true, breakMinutes: true },
     }),

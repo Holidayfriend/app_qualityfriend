@@ -119,7 +119,7 @@ export async function collectOpsFacts(prisma: PrismaClient, hotelTenantId: strin
         hotelTenantId,
         workDate: { in: [day, next] },
         kind: { in: ["OFF", "VACATION"] },
-        user: { isDeleted: false, isActive: true },
+        user: { isDeleted: false, isActive: true, isEmployee: true },
       },
       select: { workDate: true, kind: true, user: { select: { firstName: true, lastName: true } } },
       orderBy: [{ user: { lastName: "asc" } }],

@@ -43,7 +43,7 @@ async function schedulePack(actor: ScheduleActor, locale: ChatLocale) {
       select: { hotelNameEn: true, hotelNameDe: true, hotelNameIt: true },
     }),
     prisma.user.findMany({
-      where: { hotelTenantId: actor.hotel_tenant_id, isDeleted: false, isActive: true },
+      where: { hotelTenantId: actor.hotel_tenant_id, isDeleted: false, isActive: true, isEmployee: true },
       orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
       select: {
         id: true,

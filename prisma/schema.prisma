@@ -1040,6 +1040,7 @@ model User {
   contractDaysPerWeek                            Int?                                      @map("contract_days_per_week")
   contractHoursPerWeek                           Decimal?                                  @map("contract_hours_per_week") @db.Decimal(5, 2)
   isActive                                       Boolean                                   @default(true) @map("is_active")
+  isEmployee                                     Boolean                                   @default(true) @map("is_employee")
   isDeleted                                      Boolean                                   @default(false) @map("is_deleted")
   deletedAt                                      DateTime?                                 @map("deleted_at") @db.Timestamptz(3)
   lastLoginAt                                    DateTime?                                 @map("last_login_at") @db.Timestamptz(3)
