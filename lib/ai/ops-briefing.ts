@@ -16,6 +16,9 @@ function keepsFacts(text: string, facts: OpsFacts, place: OpsPlace, lang: "en" |
   if (place !== "TASKS" && !value.includes(String(facts.arrivals))) return false;
   const room = facts.expressRooms[0]?.number;
   if (room && !value.includes(room)) return false;
+  if (lang === "de" && room && /Express-Reinigung:\s*\d/.test(value)) return false;
+  if (lang === "en" && room && /Express cleaning:\s*\d/i.test(value)) return false;
+  if (lang === "it" && room && /Pulizia express:\s*\d/i.test(value)) return false;
   const top = priorityTasks(facts)[0];
   if (place === "TASKS" && top && !value.includes(top.title)) return false;
   if (place === "TASKS" && !top && !value.includes("0") && !/keine offenen|nessun compito|no open tasks/i.test(value)) return false;
@@ -43,7 +46,7 @@ export async function generateOpsBriefing(prisma: PrismaClient, hotelTenantId: s
     const parsed = await completeHotelChatJson(prisma, hotelTenantId, [
       {
         role: "system",
-        content: "You rewrite an internal hotel operations note for managers. Keep every number, room number, person name, and task title. Do not invent guests, reviews, restaurant bookings, rooms, or tasks. Return JSON only.",
+        content: "You rewrite an internal hotel operations note for managers. Keep every number, room number, person name, and task title. Write Zimmer, room, or camera before a room number so it is not read as a count. Do not invent guests, reviews, restaurant bookings, rooms, or tasks. Return JSON only.",
       },
       {
         role: "user",

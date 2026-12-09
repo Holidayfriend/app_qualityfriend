@@ -620,8 +620,9 @@ export function ChecklistFormPage({ id }: { id?: string }) {
     if (event.key === "Enter") { event.preventDefault(); addItem(); }
   }
 
-  if (!ready) return <Shell title={t.createChecklist}><BrandLoader label={t.loading} /></Shell>;
-  return <Shell title={t.createChecklist}>
+  const pageTitle = id ? t.editChecklist : t.createChecklist;
+  if (!ready) return <Shell title={pageTitle}><BrandLoader label={t.loading} /></Shell>;
+  return <Shell title={pageTitle}>
     {busy ? <BrandLoader label={t.translating} overlay /> : null}
     <Link href="/tasks/checklists" className="back-link">{t.backChecklists}</Link>
     <div className="g2">

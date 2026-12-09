@@ -66,19 +66,53 @@ export function priorityTasks(facts: OpsFacts) {
 function expressClause(facts: OpsFacts, lang: Lang) {
   const rooms = facts.expressRooms.slice(0, 6);
   if (!rooms.length) return "";
-  const numbers = listed(rooms.map((room) => room.number), Math.max(0, facts.expressRooms.length - rooms.length), lang);
+  const extra = Math.max(0, facts.expressRooms.length - rooms.length);
+  const many = rooms.length + extra > 1;
+  const numbers = listed(rooms.map((room) => room.number), extra, lang);
   const shared = rooms.every((room) => room.deadline && room.deadline === rooms[0].deadline) ? rooms[0].deadline : "";
   if (shared) {
-    if (lang === "de") return `Zimmer ${numbers} brauchen Express-Reinigung vor ${shared}.`;
-    if (lang === "it") return `Le camere ${numbers} richiedono pulizia express prima delle ${shared}.`;
-    return `Rooms ${numbers} need express cleaning before ${shared}.`;
+    if (lang === "de") return `Zimmer ${numbers} ${many ? "brauchen" : "braucht"} Express-Reinigung vor ${shared}.`;
+    if (lang === "it") return `${many ? "Le camere" : "La camera"} ${numbers} ${many ? "richiedono" : "richiede"} pulizia express prima delle ${shared}.`;
+    return `${many ? "Rooms" : "Room"} ${numbers} ${many ? "need" : "needs"} express cleaning before ${shared}.`;
   }
-  const detail = rooms.map((room) => room.deadline
-    ? (lang === "de" ? `${room.number} vor ${room.deadline}` : lang === "it" ? `${room.number} prima delle ${room.deadline}` : `${room.number} before ${room.deadline}`)
-    : room.number);
-  if (lang === "de") return `Express-Reinigung: ${detail.join(", ")}.`;
-  if (lang === "it") return `Pulizia express: ${detail.join(", ")}.`;
-  return `Express cleaning: ${detail.join(", ")}.`;
+  const anyDeadline = rooms.some((room) => room.deadline);
+  if (!anyDeadline) {
+    if (lang === "de") return `Zimmer ${numbers} ${many ? "brauchen" : "braucht"} Express-Reinigung.`;
+    if (lang === "it") return `${many ? "Le camere" : "La camera"} ${numbers} ${many ? "richiedono" : "richiede"} pulizia express.`;
+    return `${many ? "Rooms" : "Room"} ${numbers} ${many ? "need" : "needs"} express cleaning.`;
+  }
+  const phrases = rooms.map((room) => {
+    if (lang === "de") return room.deadline ? `Zimmer ${room.number} vor ${room.deadline}` : `Zimmer ${room.number}`;
+    if (lang === "it") return room.deadline ? `la camera ${room.number} prima delle ${room.deadline}` : `la camera ${room.number}`;
+    return room.deadline ? `room ${room.number} before ${room.deadline}` : `room ${room.number}`;
+  });
+  const list = listed(phrases, extra, lang);
+  if (lang === "de") return `${list} ${many ? "brauchen" : "braucht"} Express-Reinigung.`;
+  if (lang === "it") return `${list} ${many ? "richiedono" : "richiede"} pulizia express.`;
+  const sentence = list.charAt(0).toUpperCase() + list.slice(1);
+  return `${sentence} ${many ? "need" : "needs"} express cleaning.`;
+}
+
+export function nameExpressRooms(text: string) {
+  return text
+    .replace(/Express-Reinigung:\s*([^.]+)\./g, (_match, list: string) => namedExpressList(list, "de"))
+    .replace(/Express cleaning:\s*([^.]+)\./gi, (_match, list: string) => namedExpressList(list, "en"))
+    .replace(/Pulizia express:\s*([^.]+)\./g, (_match, list: string) => namedExpressList(list, "it"));
+}
+
+function namedExpressList(list: string, lang: Lang) {
+  const parts = list.split(",").map((part) => part.trim()).filter(Boolean);
+  const many = parts.length > 1;
+  const labeled = parts.map((part) => {
+    if (/zimmer|room|camera/i.test(part)) return part;
+    if (lang === "de") return `Zimmer ${part}`;
+    if (lang === "it") return `camera ${part}`;
+    return `room ${part}`;
+  });
+  if (lang === "de") return `${labeled.join(", ")} ${many ? "brauchen" : "braucht"} Express-Reinigung.`;
+  if (lang === "it") return `${labeled.join(" e ")} ${many ? "richiedono" : "richiede"} pulizia express.`;
+  const sentence = labeled.join(", ");
+  return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)} ${many ? "need" : "needs"} express cleaning.`;
 }
 
 function absenceSentence(people: OpsPerson[], when: "today" | "tomorrow", lang: Lang) {

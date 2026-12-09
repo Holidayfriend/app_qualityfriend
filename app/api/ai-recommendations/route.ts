@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { accessibleModules, currentAccessUser } from "../../../lib/auth/module-access";
+import { nameExpressRooms } from "../../../lib/ai/ops-briefing-text";
 import { pickRecommendationBody } from "../../../lib/ai/recommendation-body";
 import { prisma } from "../../../lib/prisma";
 
@@ -25,7 +26,7 @@ export async function GET(request: Request) {
     });
     if (!row) return NextResponse.json({ body: "" }, { headers: { "Cache-Control": "no-store" } });
     return NextResponse.json(
-      { body: pickRecommendationBody(row, url.searchParams.get("locale") ?? ""), generatedAt: row.generatedAt.toISOString() },
+      { body: nameExpressRooms(pickRecommendationBody(row, url.searchParams.get("locale") ?? "")), generatedAt: row.generatedAt.toISOString() },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch {

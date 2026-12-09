@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dashboardBodies, handoverBodies, HANDOVER_LABELS, priorityTasks, taskBodies, type OpsFacts } from "../lib/ai/ops-briefing-text";
+import { dashboardBodies, handoverBodies, HANDOVER_LABELS, nameExpressRooms, priorityTasks, taskBodies, type OpsFacts } from "../lib/ai/ops-briefing-text";
 
 const facts: OpsFacts = {
   asOf: "2026-08-19",
@@ -57,6 +57,15 @@ test("task briefing names the first priority task and the shift context", () => 
   assert.match(bodies.bodyEn, /Zorah is off tomorrow/);
   assert.match(bodies.bodyDe, /Von 2 offenen Aufgaben zuerst: Restock towels in room 48/);
   assert.match(bodies.bodyIt, /Su 2 compiti aperti, prima questi: Restock towels in room 48/);
+});
+
+test("a single express room is named as a room, not a count", () => {
+  const bodies = dashboardBodies({ ...facts, expressRooms: [{ number: "54", deadline: "" }] });
+  assert.match(bodies.bodyDe, /Zimmer 54 braucht Express-Reinigung\./);
+  assert.doesNotMatch(bodies.bodyDe, /Express-Reinigung: 54/);
+  assert.match(bodies.bodyEn, /Room 54 needs express cleaning\./);
+  assert.match(bodies.bodyIt, /La camera 54 richiede pulizia express\./);
+  assert.equal(nameExpressRooms("Express-Reinigung: 54."), "Zimmer 54 braucht Express-Reinigung.");
 });
 
 test("an empty day still produces a factual note in three languages", () => {

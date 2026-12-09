@@ -190,7 +190,7 @@ export function SchedulePlanPage() {
   const [accepting, setAccepting] = useState(false);
   const visible = employees.filter((emp) => deptFilter === "all" || (deptFilter === "none" ? emp.departmentIds.length === 0 : emp.departmentIds.includes(deptFilter)));
   const shown = overlayAi(visible, weekDates, aiPlan?.weekStart === weekStartIso ? aiPlan.proposals : []);
-  const onVacation = employees.filter((emp) => emp.shifts.some((shift) => shift.kind === "vac")).length;
+  const onVacation = visible.filter((emp) => emp.shifts.some((shift) => shift.kind === "vac")).length;
   const scheduledHours = weekWorkHours(shown);
   const dayLabels = weekDates.map((iso) => formatDayHeader(iso, locale));
 
@@ -360,7 +360,7 @@ export function SchedulePlanPage() {
     </div> : null}
     <div className="schedule-print-root schedule-plan">
     <div className="kpi-row no-print" style={{ gridTemplateColumns: "repeat(2,1fr)", marginBottom: 18 }}>
-      <div className="kpi"><div className="kpi-lbl">{t.kpiStaffWeek}</div><div className="kpi-val">{employees.length}</div><div className="kpi-sub">{fill(t.kpiStaffSub, { n: String(onVacation) })}</div></div>
+      <div className="kpi"><div className="kpi-lbl">{t.kpiStaffWeek}</div><div className="kpi-val">{visible.length}</div><div className="kpi-sub">{fill(t.kpiStaffSub, { n: String(onVacation) })}</div></div>
       <div className="kpi"><div className="kpi-lbl">{t.kpiHours}</div><div className="kpi-val">{formatWorkHours(scheduledHours)}<span>{t.hoursUnit}</span></div><div className="kpi-sub">{formatWeekRange(weekStartIso, locale)}</div></div>
     </div>
     <SevenDayNotice warnings={sevenDay} employees={employees} t={t} locale={locale} />
