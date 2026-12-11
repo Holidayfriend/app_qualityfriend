@@ -664,7 +664,7 @@
     "promptRequiredFields": "Completa titolo, versione, categoria, reparto e contenuto del prompt.",
     "promptUserRequired": "Seleziona almeno un utente.",
     "attachReferences": "Allega riferimenti",
-    "attachReferencesHint": "Seleziona altri prompt dalla libreria. Tieni premuto Ctrl o Cmd per selezionarne più di uno.",
+    "attachReferencesHint": "Seleziona altri prompt dalla libreria.",
     "noReferencePrompts": "Nessun altro prompt disponibile.",
     "breadcrumbs": "Percorso di navigazione",
     "backToLibrary": "Torna alla libreria prompt",

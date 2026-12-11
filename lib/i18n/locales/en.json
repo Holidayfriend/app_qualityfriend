@@ -666,7 +666,7 @@
     "promptRequiredFields": "Complete the title, version, category, department, and prompt body.",
     "promptUserRequired": "Select at least one user.",
     "attachReferences": "Attach references",
-    "attachReferencesHint": "Select other prompts from the library. Hold Ctrl or Cmd to select more than one.",
+    "attachReferencesHint": "Select other prompts from the library.",
     "noReferencePrompts": "No other prompts are available.",
     "breadcrumbs": "Breadcrumbs",
     "backToLibrary": "Back to Prompt Library",

@@ -186,6 +186,15 @@ export function McpPromptLibrary({ initialEditId = "" }: { initialEditId?: strin
     }));
   }
 
+  function toggleReference(id: string) {
+    setForm((current) => ({
+      ...current,
+      referencedPromptIds: current.referencedPromptIds.includes(id)
+        ? current.referencedPromptIds.filter((value) => value !== id)
+        : [...current.referencedPromptIds, id],
+    }));
+  }
+
   async function savePrompt(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!form.title.trim() || !form.body.trim() || !form.version.trim() || !form.categoryId || !form.departmentId) {
@@ -284,13 +293,7 @@ export function McpPromptLibrary({ initialEditId = "" }: { initialEditId?: strin
                 <Field label={text.category}><select required value={form.categoryId} onChange={(event) => setForm({ ...form, categoryId: event.target.value })} className={fieldClass}><option value="">{text.selectCategory}</option>{data.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></Field>
                 <Field label={text.department}><select required value={form.departmentId} onChange={(event) => setForm({ ...form, departmentId: event.target.value })} className={fieldClass}><option value="">{text.selectDepartment}</option>{data.departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}</select></Field>
                 <Field label={`${text.users} (${text.usersMultiple})`} className="md:col-span-2"><div className="max-h-44 overflow-y-auto rounded-lg border border-[var(--qf-border)] p-2">{data.users.length ? data.users.map((user) => <label key={user.id} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-[var(--qf-background)]"><input type="checkbox" checked={form.assignedUserId.includes(user.id)} onChange={() => toggleUser(user.id)} className="accent-[var(--qf-accent)]" /><span className="truncate">{user.email}</span></label>) : <p className="p-3 text-xs text-[var(--qf-text-muted)]">{text.noUsers}</p>}</div></Field>
-                <Field label={text.attachReferences} hint={text.attachReferencesHint} className="md:col-span-2">
-                  <select multiple value={form.referencedPromptIds} onChange={(event) => setForm({ ...form, referencedPromptIds: [...event.target.selectedOptions].map((option) => option.value) })} className={`${fieldClass} h-auto min-h-36 py-2`}>
-                    {referenceOptions.map((prompt) => <option key={prompt.id} value={prompt.id}>{prompt.title}</option>)}
-                    {form.referencedPromptIds.filter((id) => id !== editingId && !referenceOptions.some((prompt) => prompt.id === id)).map((id) => <option key={id} value={id}>{id}</option>)}
-                  </select>
-                  {referenceOptions.length ? null : <span className="block text-[11px] text-[var(--qf-text-muted)]">{text.noReferencePrompts}</span>}
-                </Field>
+                <Field label={`${text.attachReferences} (${text.usersMultiple})`} className="md:col-span-2"><div className="max-h-44 overflow-y-auto rounded-lg border border-[var(--qf-border)] p-2">{referenceOptions.length || form.referencedPromptIds.some((id) => id !== editingId && !referenceOptions.some((prompt) => prompt.id === id)) ? <>{referenceOptions.map((prompt) => <label key={prompt.id} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-[var(--qf-background)]"><input type="checkbox" checked={form.referencedPromptIds.includes(prompt.id)} onChange={() => toggleReference(prompt.id)} className="accent-[var(--qf-accent)]" /><span className="truncate">{prompt.title}</span></label>)}{form.referencedPromptIds.filter((id) => id !== editingId && !referenceOptions.some((prompt) => prompt.id === id)).map((id) => <label key={id} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-[var(--qf-background)]"><input type="checkbox" checked onChange={() => toggleReference(id)} className="accent-[var(--qf-accent)]" /><span className="truncate">{id}</span></label>)}</> : <p className="p-3 text-xs text-[var(--qf-text-muted)]">{text.noReferencePrompts}</p>}</div></Field>
                 <Field label={text.tags} hint={text.tagsHint} className="md:col-span-2"><input value={form.tags} onChange={(event) => setForm({ ...form, tags: event.target.value })} placeholder={text.tagsPlaceholder} className={fieldClass} /></Field>
                 <Field label={text.promptBody} className="md:col-span-2"><textarea required maxLength={20_000} rows={8} value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value })} placeholder={text.promptBodyPlaceholder} className={`${fieldClass} h-auto min-h-44 py-3`} /></Field>
                 {formError ? <p role="alert" className="md:col-span-2 text-xs font-semibold text-[var(--qf-danger)]">{formError}</p> : null}
