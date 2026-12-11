@@ -1,6 +1,6 @@
 /* Caches the last opened housekeeping, to-do, and knowledge-chat reads. Writes are never cached. */
 const READ_CACHE = "qf-read-v1";
-const STATIC_CACHE = "qf-static-v1";
+const STATIC_CACHE = "qf-static-v2";
 const PAGE_PREFIXES = ["/housekeeping", "/tasks", "/ai-assistant"];
 const API_PREFIXES = [
   "/api/me",
@@ -77,7 +77,7 @@ function isReadApi(pathname) {
 }
 
 function isStatic(pathname) {
-  return pathname.startsWith("/_next/static/") || pathname.startsWith("/icons/") || pathname === "/logo-icon.png";
+  return pathname.startsWith("/icons/") || pathname === "/logo-icon.png";
 }
 
 function cacheKey(request, kind) {

@@ -148,7 +148,7 @@ export async function GET(request: Request) {
           { housekeepingScheduleAssignmentRecords: { some: { workDate: day, carriedOver: true } } },
         ] }, orderBy: { number: "asc" }, select: {
           id: true, number: true,
-          roomOperationalStateRecords: { take: 1, select: { cleanliness: true, breakfastInRoom: true, doNotDisturb: true, noService: true, isExpress: true, linenChange: true, guestCleaningPreference: true } },
+          roomOperationalStateRecords: { take: 1, select: { cleanliness: true, breakfastInRoom: true, doNotDisturb: true, noService: true, isExpress: true, isUrgent: true, linenChange: true, guestCleaningPreference: true } },
           category: { select: { normalMinutes: true, expressMinutes: true, departureMinutes: true, cleaningFrequency: true, cleaningWeekdays: true, linenFrequency: true, linenWeekdays: true } },
           housekeepingScheduleAssignmentRecords: { where: { workDate: day }, take: 1, select: { cleaningType: true, carriedOver: true, assignedToId: true, completedAt: true, assignedTo: { select: { firstName: true, lastName: true } } } },
           reservationRoomStayRecords: { where: {
@@ -198,7 +198,8 @@ export async function GET(request: Request) {
         const liveStatus = state?.noService ? "noCleaningDesired" as const : ({ UNKNOWN: "unassigned", DIRTY: "dirty", CLEANING: "cleaning", CLEAN: "clean", INSPECTED: "inspected" } as const)[state?.cleanliness ?? "UNKNOWN"];
         const status = isToday ? liveStatus : assignment?.completedAt ? "clean" as const : assignment?.carriedOver || !(expected.noService || expected.type === "NONE") ? "dirty" as const : "noCleaningDesired" as const;
         const isExpress = isToday ? Boolean(state?.isExpress) || assignment?.cleaningType === "EXPRESS" : expected.isExpress;
-        return { id: room.id, number: room.number, status, isExpress,
+        const isUrgent = isToday ? Boolean(state?.isUrgent) : false;
+        return { id: room.id, number: room.number, status, isExpress, isUrgent,
           assignedUserName: activeAssignee ? `${activeAssignee.firstName} ${activeAssignee.lastName}`.trim() || null : null,
           linenChange: isToday ? Boolean(state?.linenChange) : expected.linenChange,
           breakfastInRoom: isToday ? state?.breakfastInRoom ?? false : false,

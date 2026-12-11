@@ -790,6 +790,7 @@
     "compareWith": "Vergleichen mit:",
     "noTools": "Von diesem Server sind keine Tools verfügbar.",
     "uploadFiles": "Dateien hochladen",
+    "removeFile": "Datei entfernen",
     "toolNoArguments": "Dieses Tool benötigt keine Argumente.",
     "useWithMessage": "Mit Nachricht verwenden",
     "runToolNow": "Tool jetzt ausführen",

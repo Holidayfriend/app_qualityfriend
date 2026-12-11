@@ -792,6 +792,7 @@
     "compareWith": "Compare with:",
     "noTools": "No tools are available from this server.",
     "uploadFiles": "Upload files",
+    "removeFile": "Remove file",
     "toolNoArguments": "This tool does not require any arguments.",
     "useWithMessage": "Use with message",
     "runToolNow": "Run tool now",
