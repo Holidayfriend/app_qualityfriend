@@ -33,8 +33,11 @@ function promptInput(value: unknown): McpPromptInput | null {
   const tags = Array.isArray(body.tags)
     ? [...new Set(body.tags.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim().toLowerCase().slice(0, 60)))].slice(0, 30)
     : [];
+  const referencedPromptIds = Array.isArray(body.referencedPromptIds)
+    ? [...new Set(body.referencedPromptIds.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim()))].slice(0, 200)
+    : [];
   if (!title || !promptBody || !version || !categoryId || !departmentId || !assignedUserId.length) return null;
-  return { title, body: promptBody, version, categoryId, departmentId, assignedUserId, tags };
+  return { title, body: promptBody, version, categoryId, departmentId, assignedUserId, tags, referencedPromptIds };
 }
 
 export async function GET(request: NextRequest) {

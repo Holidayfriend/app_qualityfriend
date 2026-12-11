@@ -60,6 +60,13 @@ export async function GET(request: Request) {
         .catch((): ChatToolGroup => ({ category, serverId, tools: [] }))];
     }));
     const preferencesRoot = object(preferencesPayload);
+    const selectedPrompt = normalizePrompt(promptPayload);
+    const referencePrompts = selectedPrompt
+      ? (await Promise.all(selectedPrompt.referencedPromptIds.filter((id) => id !== selectedPrompt.id).slice(0, 20).map(async (id) => {
+          try { return normalizePrompt(await getMcpPrompt(context.token, id)); }
+          catch { return null; }
+        }))).flatMap((prompt) => prompt?.body.trim() ? [{ id: prompt.id, title: prompt.title, body: prompt.body }] : [])
+      : [];
 
     return NextResponse.json({
       suggestions: normalizeSuggestions(suggestionsPayload),
@@ -68,7 +75,8 @@ export async function GET(request: Request) {
       preferences: providerPreferences(preferencesRoot.userPrefs ?? preferencesRoot),
       toolGroups: groups,
       vectorStores: normalizeVectorStores(storesPayload),
-      selectedPrompt: normalizePrompt(promptPayload),
+      selectedPrompt,
+      referencePrompts,
       files: normalizeChatFiles(filesPayload),
       account: { email: text(profile.email), role: text(profile.role), hotelId },
     });

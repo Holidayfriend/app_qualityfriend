@@ -34,8 +34,11 @@ function promptInput(value: unknown): McpPromptInput | null {
   const tags = Array.isArray(body.tags)
     ? [...new Set(body.tags.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim().toLowerCase().slice(0, 60)))].slice(0, 30)
     : [];
+  const referencedPromptIds = Array.isArray(body.referencedPromptIds)
+    ? [...new Set(body.referencedPromptIds.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim()))].slice(0, 200)
+    : [];
   if (!title || !promptBody || !version || !categoryId || !departmentId || !assignedUserId.length) return null;
-  return { title, body: promptBody, version, categoryId, departmentId, assignedUserId, tags };
+  return { title, body: promptBody, version, categoryId, departmentId, assignedUserId, tags, referencedPromptIds };
 }
 
 export async function GET(_request: Request, { params }: { params: Promise<{ promptId: string }> }) {
@@ -74,7 +77,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ pr
     const context = await getMcpPortalContext();
     if ("error" in context) return NextResponse.json({ error: context.error }, { status: context.status });
     if (context.profile.role !== "author") return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
-    const result = await updateMcpPrompt(context.token, promptId, input);
+    const result = await updateMcpPrompt(context.token, promptId, {
+      ...input,
+      referencedPromptIds: input.referencedPromptIds.filter((id) => id !== promptId),
+    });
     return NextResponse.json({ success: true, result });
   } catch (error) {
     return failure(error, "MCP prompt could not be updated.");

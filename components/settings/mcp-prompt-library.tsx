@@ -21,6 +21,7 @@ type Prompt = {
   authorEmail: string;
   assignedUserIds: string[];
   assignedUsers: Array<{ id: string; email: string }>;
+  referencedPromptIds: string[];
   createdAt: string;
 };
 type Option = { id: string; name: string };
@@ -40,6 +41,7 @@ type PromptForm = {
   categoryId: string;
   departmentId: string;
   assignedUserId: string[];
+  referencedPromptIds: string[];
   tags: string;
   body: string;
 };
@@ -61,6 +63,7 @@ function initialForm(data: LibraryData): PromptForm {
     categoryId: data.categories[0]?.id ?? "",
     departmentId: data.currentDepartmentId || data.departments[0]?.id || "",
     assignedUserId: data.currentUserId ? [data.currentUserId] : [],
+    referencedPromptIds: [],
     tags: "",
     body: "",
   };
@@ -73,6 +76,7 @@ function formFromPrompt(prompt: Prompt): PromptForm {
     categoryId: prompt.categoryId,
     departmentId: prompt.departmentId,
     assignedUserId: prompt.assignedUserIds,
+    referencedPromptIds: prompt.referencedPromptIds ?? [],
     tags: prompt.tags.join(", "),
     body: prompt.body,
   };
@@ -83,6 +87,7 @@ export function McpPromptLibrary({ initialEditId = "" }: { initialEditId?: strin
   const text = mcpPortalMessages[locale];
   const toast = useToast();
   const [data, setData] = useState<LibraryData>(emptyData);
+  const [allPrompts, setAllPrompts] = useState<Prompt[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [searchInput, setSearchInput] = useState("");
@@ -99,7 +104,7 @@ export function McpPromptLibrary({ initialEditId = "" }: { initialEditId?: strin
   useEffect(() => {
     const controller = new AbortController();
     fetchLibrary("", controller.signal)
-      .then(setData)
+      .then((next) => { setData(next); setAllPrompts(next.prompts); })
       .catch((error) => { if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : "LOAD_FAILED"); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -123,11 +128,19 @@ export function McpPromptLibrary({ initialEditId = "" }: { initialEditId?: strin
   }, [initialEditId, text.promptLoadFailed, toast]);
 
   const visiblePrompts = useMemo(() => data.prompts.filter((prompt) => !selectedCategories.length || selectedCategories.includes(prompt.categoryId)), [data.prompts, selectedCategories]);
+  const referenceOptions = useMemo(() => {
+    const source = allPrompts.length ? allPrompts : data.prompts;
+    return source.filter((prompt) => prompt.id !== editingId);
+  }, [allPrompts, data.prompts, editingId]);
 
   async function reload(search = activeSearch) {
     setLoading(true);
     setLoadError("");
-    try { setData(await fetchLibrary(search)); }
+    try {
+      const next = await fetchLibrary(search);
+      setData(next);
+      if (!search.trim()) setAllPrompts(next.prompts);
+    }
     catch (error) { setLoadError(error instanceof Error ? error.message : "LOAD_FAILED"); }
     finally { setLoading(false); }
   }
@@ -193,6 +206,7 @@ export function McpPromptLibrary({ initialEditId = "" }: { initialEditId?: strin
         body: JSON.stringify({
           ...form,
           tags: form.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
+          referencedPromptIds: form.referencedPromptIds.filter((id) => id !== editingId),
         }),
       });
       const result = await response.json().catch(() => ({}));
@@ -270,6 +284,13 @@ export function McpPromptLibrary({ initialEditId = "" }: { initialEditId?: strin
                 <Field label={text.category}><select required value={form.categoryId} onChange={(event) => setForm({ ...form, categoryId: event.target.value })} className={fieldClass}><option value="">{text.selectCategory}</option>{data.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></Field>
                 <Field label={text.department}><select required value={form.departmentId} onChange={(event) => setForm({ ...form, departmentId: event.target.value })} className={fieldClass}><option value="">{text.selectDepartment}</option>{data.departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}</select></Field>
                 <Field label={`${text.users} (${text.usersMultiple})`} className="md:col-span-2"><div className="max-h-44 overflow-y-auto rounded-lg border border-[var(--qf-border)] p-2">{data.users.length ? data.users.map((user) => <label key={user.id} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-[var(--qf-background)]"><input type="checkbox" checked={form.assignedUserId.includes(user.id)} onChange={() => toggleUser(user.id)} className="accent-[var(--qf-accent)]" /><span className="truncate">{user.email}</span></label>) : <p className="p-3 text-xs text-[var(--qf-text-muted)]">{text.noUsers}</p>}</div></Field>
+                <Field label={text.attachReferences} hint={text.attachReferencesHint} className="md:col-span-2">
+                  <select multiple value={form.referencedPromptIds} onChange={(event) => setForm({ ...form, referencedPromptIds: [...event.target.selectedOptions].map((option) => option.value) })} className={`${fieldClass} h-auto min-h-36 py-2`}>
+                    {referenceOptions.map((prompt) => <option key={prompt.id} value={prompt.id}>{prompt.title}</option>)}
+                    {form.referencedPromptIds.filter((id) => id !== editingId && !referenceOptions.some((prompt) => prompt.id === id)).map((id) => <option key={id} value={id}>{id}</option>)}
+                  </select>
+                  {referenceOptions.length ? null : <span className="block text-[11px] text-[var(--qf-text-muted)]">{text.noReferencePrompts}</span>}
+                </Field>
                 <Field label={text.tags} hint={text.tagsHint} className="md:col-span-2"><input value={form.tags} onChange={(event) => setForm({ ...form, tags: event.target.value })} placeholder={text.tagsPlaceholder} className={fieldClass} /></Field>
                 <Field label={text.promptBody} className="md:col-span-2"><textarea required maxLength={20_000} rows={8} value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value })} placeholder={text.promptBodyPlaceholder} className={`${fieldClass} h-auto min-h-44 py-3`} /></Field>
                 {formError ? <p role="alert" className="md:col-span-2 text-xs font-semibold text-[var(--qf-danger)]">{formError}</p> : null}

@@ -146,6 +146,7 @@ export type McpPromptInput = {
   categoryId: string;
   departmentId: string;
   assignedUserId: string[];
+  referencedPromptIds: string[];
 };
 
 export async function getMcpPrompts(token: string, path = "/prompts", search = "") {

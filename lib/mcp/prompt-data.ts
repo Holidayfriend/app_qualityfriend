@@ -13,6 +13,7 @@ export type PortalPrompt = {
   authorEmail: string;
   assignedUserIds: string[];
   assignedUsers: Array<{ id: string; email: string }>;
+  referencedPromptIds: string[];
   createdAt: string;
 };
 
@@ -78,6 +79,7 @@ export function normalizePrompt(value: unknown): PortalPrompt | null {
     authorEmail: string(author.email) || string(prompt.authorEmail) || string(prompt.authorId),
     assignedUserIds,
     assignedUsers,
+    referencedPromptIds: [...new Set(stringArray(prompt.referencedPromptIds))].slice(0, 200),
     createdAt: string(prompt.createdAt),
   };
 }
