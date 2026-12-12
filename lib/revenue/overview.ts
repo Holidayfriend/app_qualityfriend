@@ -3,6 +3,7 @@ import type { PrismaClient } from "../../app/generated/prisma/client";
 import { seasonOf } from "../budget/horizon";
 import { yearOverYear } from "../budget/summaries";
 import { occupancyPercent } from "../housekeeping/dashboard-summary";
+import { isPseudoRoomNumber, PSEUDO_ROOM_NUMBERS } from "../housekeeping/pseudo-rooms";
 import { addDaysIso } from "../schedule/week";
 import { REVENUE_WEEK_DAYS, averageAmount } from "./daily-recommendations";
 
@@ -56,7 +57,7 @@ export async function generateHotelRevenueOverview(prisma: PrismaClient, hotelTe
   const weekEnd = new Date(`${addDaysIso(startIso, REVENUE_WEEK_DAYS - 1)}T00:00:00.000Z`);
   const rateEndIso = addDaysIso(startIso, REVENUE_WEEK_DAYS - 1);
   const [capacity, stays, days, months, ownRates] = await Promise.all([
-    prisma.room.count({ where: { hotelTenantId, isActive: true, archivedAt: null } }),
+    prisma.room.count({ where: { hotelTenantId, isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } } }),
     prisma.forecastReservationRoom.findMany({
       where: {
         hotelTenantId,
@@ -83,7 +84,7 @@ export async function generateHotelRevenueOverview(prisma: PrismaClient, hotelTe
       select: { rateDate: true },
     }),
   ]);
-  const booked = stays.filter((stay) => bookedStatuses.has(stay.status.trim().toLowerCase())).map((stay) => ({
+  const booked = stays.filter((stay) => bookedStatuses.has(stay.status.trim().toLowerCase()) && !isPseudoRoomNumber(stay.roomNumber)).map((stay) => ({
     id: stay.id,
     roomNumber: stay.roomNumber,
     arrival: isoDay(stay.arrivalDate),

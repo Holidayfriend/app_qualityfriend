@@ -3,6 +3,7 @@ import type { PrismaClient, ReservationStatus } from "../../app/generated/prisma
 import { completeHotelChatJson } from "../ai/complete";
 import { hotelLocalIso } from "../hotel/clock";
 import { occupancyPercent } from "../housekeeping/dashboard-summary";
+import { PSEUDO_ROOM_NUMBERS } from "../housekeeping/pseudo-rooms";
 import { addDaysIso } from "../schedule/week";
 import { competitorHpEquivalent, DEFAULT_HALF_BOARD_PER_PERSON } from "./board";
 import { OWN_HOTEL_PREFIX, loadMarketPrices, stayIsOpen } from "./market-prices";
@@ -119,7 +120,7 @@ async function occupiedByDate(prisma: PrismaClient, hotelTenantId: string, dates
       arrivalDate: { lte: end },
       departureDate: { gt: start },
       reservation: { sourcePresent: true, status: { notIn: closedReservationStatuses } },
-      room: { isActive: true, archivedAt: null },
+      room: { isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } },
     },
     select: { roomId: true, arrivalDate: true, departureDate: true },
   });
@@ -226,7 +227,7 @@ async function recommendRates(prisma: PrismaClient, hotelTenantId: string, days:
 export async function generateHotelRevenueWeek(prisma: PrismaClient, hotelTenantId: string, startIso: string) {
   const dates = weekDates(startIso);
   const [capacity, occupied, market, legacy, settings, priorOccupied] = await Promise.all([
-    prisma.room.count({ where: { hotelTenantId, isActive: true, archivedAt: null } }),
+    prisma.room.count({ where: { hotelTenantId, isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } } }),
     occupiedByDate(prisma, hotelTenantId, dates),
     loadMarketPrices(prisma, hotelTenantId, dates),
     loadHotelAdr(prisma, hotelTenantId),

@@ -4,6 +4,7 @@ import { recordAuditLog } from "../../../../../../lib/audit/audit-service";
 import { hotelTimeZone } from "../../../../../../lib/hotel/clock";
 import { housekeepingAccess } from "../../../../../../lib/housekeeping/access";
 import { getSessionUserId } from "../../../../../../lib/auth/session";
+import { PSEUDO_ROOM_NUMBERS } from "../../../../../../lib/housekeeping/pseudo-rooms";
 import { prisma } from "../../../../../../lib/prisma";
 
 type Context = { params: Promise<{ id: string }> };
@@ -36,7 +37,7 @@ export async function POST(request: Request, context: Context) {
   if (!type || index < 0 || typeof body?.checked !== "boolean") return Response.json({ error: "INVALID_FIELDS" }, { status: 400 });
   let workDate: string;
   try { workDate = hotelDate(hotelTimeZone(user.hotelTenant.timeZone)); } catch { return Response.json({ error: "INVALID_HOTEL_TIME_ZONE" }, { status: 500 }); }
-  const room = await prisma.room.findFirst({ where: { id: roomId, hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null }, select: { id: true, number: true, checklistTemplate: true } });
+  const room = await prisma.room.findFirst({ where: { id: roomId, hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } }, select: { id: true, number: true, checklistTemplate: true } });
   if (!room) return Response.json({ error: "NOT_FOUND" }, { status: 404 });
   const checklist = room.checklistTemplate;
   const en = values(type === "ROOM" ? checklist?.roomChecksEn : checklist?.arrivalChecksEn);

@@ -1,4 +1,5 @@
 import type { PrismaClient } from "../../app/generated/prisma/client";
+import { PSEUDO_ROOM_NUMBERS } from "../housekeeping/pseudo-rooms";
 
 export const OWN_HOTEL_PREFIX = "[OWN HOTEL] ";
 
@@ -133,7 +134,7 @@ export async function loadMarketPrices(prisma: PrismaClient, hotelTenantId: stri
       where: { hotelTenantId, rateDate: { gte: first, lte: last } },
       select: { categoryId: true, rateDate: true, roomPrice2Adults: true, pricePerPerson1: true },
     }),
-    prisma.room.groupBy({ by: ["categoryId"], where: { hotelTenantId, isActive: true, archivedAt: null }, _count: { _all: true } }),
+    prisma.room.groupBy({ by: ["categoryId"], where: { hotelTenantId, isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } }, _count: { _all: true } }),
   ]);
   const rooms = new Map(roomCounts.flatMap((row) => (row.categoryId ? [[row.categoryId, row._count._all] as const] : [])));
 

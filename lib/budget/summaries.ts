@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "../../app/generated/prisma/client";
 import { completeHotelChatJson } from "../ai/complete";
 import { occupancyPercent } from "../housekeeping/dashboard-summary";
+import { isPseudoRoomNumber, PSEUDO_ROOM_NUMBERS } from "../housekeeping/pseudo-rooms";
 import { fallbackRate, loadHotelAdr, weekDates } from "../revenue/daily-recommendations";
 import { loadMarketPrices, mean, openDatesInWindow } from "../revenue/market-prices";
 import { forecastMonths } from "./horizon";
@@ -226,7 +227,7 @@ export async function generateHotelBudget(prisma: PrismaClient, hotelTenantId: s
   const windowDates = weekDates(todayIso);
   const [rooms, stays, rates, market, week] = await Promise.all([
     prisma.room.findMany({
-      where: { hotelTenantId, isActive: true, archivedAt: null },
+      where: { hotelTenantId, isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } },
       select: { number: true, categoryId: true, category: { select: { id: true, nameEn: true, nameDe: true, nameIt: true, isActive: true, archivedAt: true } } },
     }),
     prisma.forecastReservationRoom.findMany({
@@ -248,7 +249,7 @@ export async function generateHotelBudget(prisma: PrismaClient, hotelTenantId: s
   const currentSum = pairs.reduce((sum, [current]) => sum + current, 0);
   const moveRatio = currentSum > 0 ? pairs.reduce((sum, [, recommended]) => sum + recommended, 0) / currentSum : null;
   const categoryByRoom = new Map(rooms.filter((room) => room.category?.isActive && room.category.archivedAt == null).map((room) => [room.number, room.categoryId]));
-  const bookedStays: BudgetStay[] = stays.filter((stay) => bookedStatuses.has(stay.status.trim().toLowerCase())).map((stay) => ({
+  const bookedStays: BudgetStay[] = stays.filter((stay) => bookedStatuses.has(stay.status.trim().toLowerCase()) && !isPseudoRoomNumber(stay.roomNumber)).map((stay) => ({
     roomNumber: stay.roomNumber,
     categoryId: categoryByRoom.get(stay.roomNumber) ?? null,
     arrival: isoDay(stay.arrivalDate),

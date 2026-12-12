@@ -1,6 +1,7 @@
 import type { PrismaClient } from "../../app/generated/prisma/client";
 import { forecastMonths } from "../budget/horizon";
 import { occupancyPercent } from "../housekeeping/dashboard-summary";
+import { isPseudoRoomNumber, PSEUDO_ROOM_NUMBERS } from "../housekeeping/pseudo-rooms";
 import { addDaysIso } from "../schedule/week";
 
 const bookedStatuses = new Set(["reserved", "roomfixed", "departed", "occupied"]);
@@ -135,7 +136,7 @@ export async function listNightlyForecast(prisma: PrismaClient, hotelTenantId: s
   const lastFrom = shiftIsoYear(window.from, -1);
   const lastTo = shiftIsoYear(window.to, -1);
   const [roomsAvailable, stays] = await Promise.all([
-    prisma.room.count({ where: { hotelTenantId, isActive: true, archivedAt: null } }),
+    prisma.room.count({ where: { hotelTenantId, isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } } }),
     prisma.forecastReservationRoom.findMany({
       where: {
         hotelTenantId,
@@ -159,7 +160,7 @@ export async function listNightlyForecast(prisma: PrismaClient, hotelTenantId: s
     to: window.to,
     asOf: todayIso,
     roomsAvailable,
-    stays: stays.map((stay) => ({
+    stays: stays.filter((stay) => !isPseudoRoomNumber(stay.roomNumber)).map((stay) => ({
       id: stay.id,
       roomNumber: stay.roomNumber,
       arrival: isoDay(stay.arrivalDate),

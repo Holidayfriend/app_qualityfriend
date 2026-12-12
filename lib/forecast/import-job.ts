@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "../../app/generated/prisma/client";
 import { readAsaFile } from "../housekeeping/asa-file";
+import { isPseudoRoomNumber } from "../housekeeping/pseudo-rooms";
 import { parseForecastXml, type ForecastReservationRecord } from "./xml-parser";
 
 const chunkSize = 400;
@@ -24,6 +25,8 @@ export async function replaceHotelForecast(prisma: PrismaClient, hotelTenantId: 
   const roomRows: Prisma.ForecastReservationRoomCreateManyInput[] = [];
   const guestRows: Prisma.ForecastReservationGuestCreateManyInput[] = [];
   for (const reservation of reservations) {
+    const rooms = reservation.rooms.filter((room) => !isPseudoRoomNumber(room.roomNumber));
+    if (!rooms.length) continue;
     const reservationId = randomUUID();
     reservationRows.push({
       id: reservationId,
@@ -42,7 +45,7 @@ export async function replaceHotelForecast(prisma: PrismaClient, hotelTenantId: 
       guestCity: reservation.guestCity,
       guestCountry: reservation.guestCountry,
     });
-    for (const room of reservation.rooms) {
+    for (const room of rooms) {
       const roomId = randomUUID();
       roomRows.push({
         id: roomId,

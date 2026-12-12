@@ -1,6 +1,7 @@
 import type { PrismaClient } from "../../app/generated/prisma/client";
 import { ASA_FTP_BASE } from "../housekeeping/asa-file";
 import { hotelLocalDate } from "../housekeeping/daily-plan";
+import { PSEUDO_ROOM_NUMBERS } from "../housekeeping/pseudo-rooms";
 
 export const RATES_FILE = "rates.json";
 // "TAG_HP" is the normal 1-night price; TAG6_HP / TAG7_HP are the longer-stay prices.
@@ -165,7 +166,7 @@ export async function importOwnRates(
     where: { hotelTenantId, isActive: true },
     select: { id: true, nameEn: true, nameDe: true, nameIt: true },
   });
-  const roomCounts = await prisma.room.groupBy({ by: ["categoryId"], where: { hotelTenantId, isActive: true, archivedAt: null }, _count: { _all: true } });
+  const roomCounts = await prisma.room.groupBy({ by: ["categoryId"], where: { hotelTenantId, isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } }, _count: { _all: true } });
   const rooms = new Map(roomCounts.flatMap((row) => (row.categoryId ? [[row.categoryId, row._count._all] as const] : [])));
   const codes = [...new Set(rates.filter((rate) => rate.plan === RATE_PLAN).map((rate) => rate.code))];
   const { matched, unmatched } = matchCategories(codes, categories.map((category) => ({

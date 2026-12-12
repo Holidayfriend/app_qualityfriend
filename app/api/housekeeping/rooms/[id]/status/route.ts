@@ -6,6 +6,7 @@ import { housekeepingAccess } from "../../../../../../lib/housekeeping/access";
 import { canMutateRoomState } from "../../../../../../lib/housekeeping/room-access-policy";
 import { assignmentCompletionForCleanliness, noServiceAfterSave } from "../../../../../../lib/housekeeping/room-flags";
 import { getSessionUserId } from "../../../../../../lib/auth/session";
+import { PSEUDO_ROOM_NUMBERS } from "../../../../../../lib/housekeeping/pseudo-rooms";
 import { prisma } from "../../../../../../lib/prisma";
 
 type Context = { params: Promise<{ id: string }> };
@@ -43,7 +44,7 @@ export async function PATCH(request: Request, context: Context) {
   let workDate: string;
   try { workDate = hotelDate(hotelTimeZone(user.hotelTenant.timeZone)); } catch { return Response.json({ error: "INVALID_HOTEL_TIME_ZONE" }, { status: 500 }); }
   const room = await prisma.room.findFirst({
-    where: { id: roomId, hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null },
+    where: { id: roomId, hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } },
     select: { id: true, number: true, roomOperationalStateRecords: { take: 1, select: { cleanliness: true, guestCleaningPreference: true } } },
   });
   if (!room) return Response.json({ error: "NOT_FOUND" }, { status: 404 });

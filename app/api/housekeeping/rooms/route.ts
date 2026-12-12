@@ -8,7 +8,7 @@ import { coverageGaps, loadAwayUserIds } from "../../../../lib/housekeeping/away
 import { getSessionUserId } from "../../../../lib/auth/session";
 import { prisma } from "../../../../lib/prisma";
 import { expectedCleaningFlags, hotelLocalDate, workDateOrToday } from "../../../../lib/housekeeping/daily-plan";
-import { PSEUDO_ROOM_NUMBERS } from "../../../../lib/housekeeping/pseudo-rooms";
+import { isPseudoRoomNumber, PSEUDO_ROOM_NUMBERS } from "../../../../lib/housekeeping/pseudo-rooms";
 
 type Locale = "en" | "de" | "it";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -64,7 +64,7 @@ export async function GET(request: Request) {
     try { date = localDate(configuredZone); } catch { return Response.json({ error: "INVALID_HOTEL_TIME_ZONE" }, { status: 500 }); }
     const day = utcDate(date);
     const room = await prisma.room.findFirst({
-      where: { hotelTenantId: user.hotelTenantId, id: detailId, isActive: true, archivedAt: null },
+      where: { hotelTenantId: user.hotelTenantId, id: detailId, isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } },
       select: {
         id: true, number: true, nameEn: true, nameDe: true, nameIt: true,
         category: { select: { nameEn: true, nameDe: true, nameIt: true } },
@@ -301,7 +301,7 @@ async function roomInput(request: Request) {
   const activeLocale = locale(typeof body?.locale === "string" ? body.locale : null);
   const number = string("number"), name = string("name"), categoryId = string("categoryId") || null, floorId = string("floorId") || null;
   const roomChecks = list("roomChecks"), arrivalChecks = list("arrivalChecks");
-  if (!number || number.length > 40 || name.length > 180 || roomChecks === null || arrivalChecks === null) return { error: "INVALID_FIELDS" as const };
+  if (!number || number.length > 40 || isPseudoRoomNumber(number) || name.length > 180 || roomChecks === null || arrivalChecks === null) return { error: "INVALID_FIELDS" as const };
   const nameFields = activeLocale === "de" ? { nameEn: name || null, nameDe: name || null, nameIt: null } : activeLocale === "it" ? { nameEn: name || null, nameDe: null, nameIt: name || null } : { nameEn: name || null, nameDe: null, nameIt: null };
   const checklist = activeLocale === "de" ? { roomChecksEn: roomChecks, roomChecksDe: roomChecks, roomChecksIt: [], arrivalChecksEn: arrivalChecks, arrivalChecksDe: arrivalChecks, arrivalChecksIt: [] } : activeLocale === "it" ? { roomChecksEn: roomChecks, roomChecksDe: [], roomChecksIt: roomChecks, arrivalChecksEn: arrivalChecks, arrivalChecksDe: [], arrivalChecksIt: arrivalChecks } : { roomChecksEn: roomChecks, roomChecksDe: [], roomChecksIt: [], arrivalChecksEn: arrivalChecks, arrivalChecksDe: [], arrivalChecksIt: [] };
   return { number, room: { number, categoryId, floorId, ...nameFields }, checklist };
