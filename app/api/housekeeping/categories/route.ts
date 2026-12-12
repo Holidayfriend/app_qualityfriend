@@ -2,6 +2,7 @@ import { recordAuditLog } from "../../../../lib/audit/audit-service";
 import { categoryAuditSnapshot } from "../../../../lib/housekeeping/settings-audit";
 import { housekeepingAccess } from "../../../../lib/housekeeping/access";
 import { getSessionUserId } from "../../../../lib/auth/session";
+import { PSEUDO_ROOM_NUMBERS } from "../../../../lib/housekeeping/pseudo-rooms";
 import { prisma } from "../../../../lib/prisma";
 
 type Locale = "en" | "de" | "it";
@@ -30,7 +31,7 @@ export async function GET(request: Request) {
   const user = await actor();
   if (!user) return Response.json({ error: "FORBIDDEN" }, { status: 403 });
   const activeLocale = locale(new URL(request.url).searchParams.get("locale"));
-  const categories = await prisma.roomCategory.findMany({ where: { hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null, NOT: { OR: [{ nameEn: { equals: "Angebot", mode: "insensitive" } }, { nameDe: { equals: "Angebot", mode: "insensitive" } }, { nameIt: { equals: "Angebot", mode: "insensitive" } }] } }, orderBy: { nameEn: "asc" }, select: { id: true, nameEn: true, nameDe: true, nameIt: true, expressMinutes: true, normalMinutes: true, departureMinutes: true, finalMinutes: true, _count: { select: { roomRecords: true } } } });
+  const categories = await prisma.roomCategory.findMany({ where: { hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null, NOT: { OR: [{ nameEn: { equals: "Angebot", mode: "insensitive" } }, { nameDe: { equals: "Angebot", mode: "insensitive" } }, { nameIt: { equals: "Angebot", mode: "insensitive" } }] } }, orderBy: { nameEn: "asc" }, select: { id: true, nameEn: true, nameDe: true, nameIt: true, expressMinutes: true, normalMinutes: true, departureMinutes: true, finalMinutes: true, _count: { select: { roomRecords: { where: { number: { notIn: [...PSEUDO_ROOM_NUMBERS] } } } } } } });
   const name = (category: typeof categories[number]) => activeLocale === "de" ? category.nameDe || category.nameEn : activeLocale === "it" ? category.nameIt || category.nameEn : category.nameEn;
   return Response.json({ categories: categories.map((category) => ({ id: category.id, name: name(category), express: category.expressMinutes, normal: category.normalMinutes, departure: category.departureMinutes, final: category.finalMinutes, canDelete: category._count.roomRecords === 0 })) }, { headers: { "Cache-Control": "no-store" } });
 }

@@ -1,6 +1,7 @@
 import { repairsViewer } from "../../../../lib/repairs/access";
 import { pickLocalized } from "../../../../lib/recruiting/job-fields";
 import { supportedLocales } from "../../../../lib/i18n/dictionaries";
+import { PSEUDO_ROOM_NUMBERS } from "../../../../lib/housekeeping/pseudo-rooms";
 import { prisma } from "../../../../lib/prisma";
 
 export async function GET(request: Request) {
@@ -10,7 +11,7 @@ export async function GET(request: Request) {
   const lang = supportedLocales.includes(locale as (typeof supportedLocales)[number]) ? locale : "en";
   const [rooms, departments, users] = await Promise.all([
     prisma.room.findMany({
-      where: { hotelTenantId: user.hotel_tenant_id, isActive: true, archivedAt: null, number: { notIn: ["100", "200"] } },
+      where: { hotelTenantId: user.hotel_tenant_id, isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } },
       orderBy: { number: "asc" },
       select: { id: true, number: true },
     }),

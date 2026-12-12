@@ -8,6 +8,7 @@ import { coverageGaps, loadAwayUserIds } from "../../../../lib/housekeeping/away
 import { getSessionUserId } from "../../../../lib/auth/session";
 import { prisma } from "../../../../lib/prisma";
 import { expectedCleaningFlags, hotelLocalDate, workDateOrToday } from "../../../../lib/housekeeping/daily-plan";
+import { PSEUDO_ROOM_NUMBERS } from "../../../../lib/housekeeping/pseudo-rooms";
 
 type Locale = "en" | "de" | "it";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -46,10 +47,10 @@ export async function GET(request: Request) {
   if (!(boardRequest ? access.board : access.admin)) return Response.json({ error: "FORBIDDEN" }, { status: 403 });
 
   if (new URL(request.url).searchParams.get("summary") === "1") {
-    const where = { hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null };
+    const floorWhere = { hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null };
     const [totalRooms, totalFloors] = await Promise.all([
-      prisma.room.count({ where: { ...where, floorId: { not: null } } }),
-      prisma.floor.count({ where }),
+      prisma.room.count({ where: { ...floorWhere, floorId: { not: null }, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } } }),
+      prisma.floor.count({ where: floorWhere }),
     ]);
     return Response.json({ totalRooms, totalFloors }, { headers: { "Cache-Control": "no-store" } });
   }
@@ -140,7 +141,7 @@ export async function GET(request: Request) {
       where: { hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null },
       orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
       select: { id: true, code: true, nameEn: true, nameDe: true, nameIt: true, roomRecords: {
-        where: { isActive: true, archivedAt: null, OR: [
+        where: { isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] }, OR: [
           { reservationRoomStayRecords: { some: {
             arrivalDate: { lte: day }, departureDate: { gte: day },
             reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } },
@@ -227,7 +228,7 @@ export async function GET(request: Request) {
     return Response.json({ categories: categories.map((category) => ({ id: category.id, name: translatedName(category, activeLocale) })), floors: floors.map((floor) => ({ id: floor.id, name: translatedName(floor, activeLocale) || floor.code })) }, { headers: { "Cache-Control": "no-store" } });
   }
   const rooms = await prisma.room.findMany({
-    where: { hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null, number: { notIn: ["100", "200"] } },
+    where: { hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } },
     orderBy: { number: "asc" },
     select: {
       id: true,

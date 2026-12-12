@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"; // Node helper to create a unique UUID
 import { Prisma, type PrismaClient } from "../../app/generated/prisma/client"; // Type of the Prisma client passed in from the script
 import { activeHousekeeperIds } from "./active-housekeepers";
 import { loadAwayUserIds } from "./away-staff";
+import { PSEUDO_ROOM_NUMBERS } from "./pseudo-rooms";
 
 /**
  * Stay selection and upserts stay as SQL: Postgres DISTINCT ON, FOR UPDATE, and
@@ -14,6 +15,7 @@ import { loadAwayUserIds } from "./away-staff";
 type StayRow = { stay_id: string; room_id: string; arrival_date: string; departure_date: string; normal_minutes: number | null; express_minutes: number | null; departure_minutes: number | null; cleaning_frequency: string | null; cleaning_weekdays: number[] | null; linen_frequency: string | null; linen_weekdays: number[] | null; assigned_to_id: string | null; guest_cleaning_preference?: string | null };
 
 const isoDay = /^\d{4}-\d{2}-\d{2}$/;
+const excludedRoomNumbers = Prisma.join(PSEUDO_ROOM_NUMBERS.map((number) => Prisma.sql`${number}`));
 
 export function workDateOrToday(raw: string | null | undefined, today: string) {
   if (typeof raw === "string" && isoDay.test(raw)) {
@@ -162,6 +164,7 @@ async function applyUnfinishedDepartureCarry(
         AND s.departure_date < ${workDate}::date
         AND v.status NOT IN ('CANCELLED','NO_SHOW')
         AND r.is_active=true AND r.archived_at IS NULL
+        AND r.number NOT IN (${excludedRoomNumbers})
         AND COALESCE(o.cleanliness::text, 'UNKNOWN') NOT IN ('CLEAN','INSPECTED')
       ORDER BY s.room_id, s.departure_date DESC, s.arrival_date DESC, s.id`;
     for (const row of rows) {
@@ -283,6 +286,7 @@ export async function generateHotelDailyPlan(prisma: PrismaClient, hotelTenantId
           AND v.source_present=true
           AND v.status NOT IN ('CANCELLED','NO_SHOW')
           AND r.is_active=true AND r.archived_at IS NULL
+          AND r.number NOT IN (${excludedRoomNumbers})
         ORDER BY s.room_id, (s.departure_date=${workDate}::date) DESC, s.arrival_date DESC, s.id`;
 
       let roomsGenerated = 0;

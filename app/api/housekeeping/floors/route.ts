@@ -1,5 +1,6 @@
 import { housekeepingAccess } from "../../../../lib/housekeeping/access";
 import { getSessionUserId } from "../../../../lib/auth/session";
+import { PSEUDO_ROOM_NUMBERS } from "../../../../lib/housekeeping/pseudo-rooms";
 import { prisma } from "../../../../lib/prisma";
 
 export async function GET() {
@@ -23,7 +24,7 @@ export async function GET() {
     select: {
       id: true,
       code: true,
-      _count: { select: { roomRecords: { where: { isActive: true, archivedAt: null } } } },
+      _count: { select: { roomRecords: { where: { isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } } } } },
     },
   });
 

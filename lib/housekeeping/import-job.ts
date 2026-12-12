@@ -4,6 +4,7 @@ import type { HousekeepingImportJob } from "../jobs/queue";
 import { createNotification, deliverNotificationPush } from "../notifications/service";
 import { parseAsaXml } from "./xml-parser";
 import { readAsaFile } from "./asa-file";
+import { isPseudoRoomNumber } from "./pseudo-rooms";
 
 async function assertActor(client: PoolClient, data: HousekeepingImportJob) {
   // Null actors come only from the trusted server CLI, never HTTP input.
@@ -59,12 +60,13 @@ export async function importHousekeeping(pool: Pool, data: HousekeepingImportJob
     if (currentRun.rows[0]?.status === "FAILED") throw new Error("Import already failed");
     const existing = await client.query("SELECT external_id FROM reservations WHERE hotel_tenant_id=$1 AND source_id=$2", [data.hotelTenantId, data.sourceId]);
     const oldKeys = new Set(existing.rows.map(row => row.external_id));
-    let created = 0, updated = 0, guests = 0;
+    let created = 0, updated = 0, guests = 0, ignored = 0;
     // Snapshot membership, not deletion: absent records retain their history.
     await client.query(`UPDATE reservations r SET source_present=false,updated_at=NOW() FROM hotel_import_sources s
       WHERE r.source_id=s.id AND r.hotel_tenant_id=$1 AND s.hotel_tenant_id=$1 AND s.provider='ASA_XML' AND r.source_present`, [data.hotelTenantId]);
     for (const row of parsed.records) {
       signal?.throwIfAborted();
+      if (isPseudoRoomNumber(row.room)) { ignored++; continue; }
       const category = await client.query(`INSERT INTO room_categories (id,hotel_tenant_id,name_en,name_de,name_it,updated_at)
         VALUES ($1,$2,$3,$3,$3,NOW()) ON CONFLICT (hotel_tenant_id,name_en) DO UPDATE SET name_en=EXCLUDED.name_en RETURNING id`,
       [randomUUID(), data.hotelTenantId, row.category]);
@@ -106,17 +108,18 @@ export async function importHousekeeping(pool: Pool, data: HousekeepingImportJob
         [data.hotelTenantId, stayId, row.guests.map(guest => guest.key)]);
       if (oldKeys.has(row.key)) updated++; else created++;
     }
-    const counts = { created, updated, guests, read: parsed.read, skipped: parsed.skipped };
+    const skipped = parsed.skipped + ignored;
+    const counts = { created, updated, guests, read: parsed.read, skipped };
     await client.query(`UPDATE import_runs SET status='SUCCEEDED',finished_at=NOW(),checksum=$3,records_read=$4,records_created=$5,
       records_updated=$6,records_rejected=$7,error_summary=NULL,updated_at=NOW() WHERE id=$1 AND hotel_tenant_id=$2`,
-    [data.runId, data.hotelTenantId, checksum, parsed.read, created, updated, parsed.skipped]);
+    [data.runId, data.hotelTenantId, checksum, parsed.read, created, updated, skipped]);
     await client.query("UPDATE hotel_import_sources SET last_successful_at=NOW(),updated_at=NOW() WHERE id=$1 AND hotel_tenant_id=$2", [data.sourceId, data.hotelTenantId]);
     await log(client, data, "SUCCEEDED", counts);
     const draft = data.actorId !== null ? await createNotification(client, { hotelTenantId: data.hotelTenantId, recipientId: data.actorId, eventKey: `housekeeping-import:${data.runId}`,
       moduleKey: "housekeeping", icon: "housekeeping", destination: "/housekeeping", text: {
-        en: { title: "Housekeeping import completed", body: `${created} reservations inserted, ${updated} updated; ${guests} guests imported. ${parsed.skipped} unsupported records skipped.` },
-        de: { title: "Housekeeping-Import abgeschlossen", body: `${created} Reservierungen eingefügt, ${updated} aktualisiert; ${guests} Gäste importiert. ${parsed.skipped} nicht unterstützte Einträge übersprungen.` },
-        it: { title: "Importazione Housekeeping completata", body: `${created} prenotazioni inserite, ${updated} aggiornate; ${guests} ospiti importati. ${parsed.skipped} record non supportati ignorati.` },
+        en: { title: "Housekeeping import completed", body: `${created} reservations inserted, ${updated} updated; ${guests} guests imported. ${skipped} unsupported records skipped.` },
+        de: { title: "Housekeeping-Import abgeschlossen", body: `${created} Reservierungen eingefügt, ${updated} aktualisiert; ${guests} Gäste importiert. ${skipped} nicht unterstützte Einträge übersprungen.` },
+        it: { title: "Importazione Housekeeping completata", body: `${created} prenotazioni inserite, ${updated} aggiornate; ${guests} ospiti importati. ${skipped} record non supportati ignorati.` },
       } }) : null;
     signal?.throwIfAborted();
     await client.query("COMMIT");

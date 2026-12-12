@@ -7,6 +7,7 @@ import { listAbsences } from "./leaves";
 import { ensureShiftTable, listShiftsInRange, listWeekShifts } from "./shifts";
 import { contractHoursNumber } from "./contract-fields";
 import { spanMinutes } from "./shift-rules";
+import { PSEUDO_ROOM_NUMBERS } from "../housekeeping/pseudo-rooms";
 import { addDaysIso, mondayOfIso, parseIsoDate, weekIsoDates } from "./week";
 import { describePlan, planWeek, type PlanShift } from "./week-plan";
 
@@ -91,7 +92,7 @@ export async function refreshScheduleSuggestion(actor: ScheduleActor, weekStart:
         hotelTenantId: actor.hotel_tenant_id,
         arrivalDate: { lte: parseIsoDate(weekEnd) },
         departureDate: { gte: parseIsoDate(monday) },
-        room: { isActive: true, archivedAt: null },
+        room: { isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } },
         reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } },
       },
       select: { arrivalDate: true, departureDate: true },

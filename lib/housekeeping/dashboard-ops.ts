@@ -4,10 +4,11 @@ import type { ReservationStatus } from "../../app/generated/prisma/client";
 import { prisma } from "../prisma";
 import { addDaysIso } from "../schedule/week";
 import { housekeepingDashboardSummary, occupancyPercent } from "./dashboard-summary";
+import { PSEUDO_ROOM_NUMBERS } from "./pseudo-rooms";
 
 const closedReservationStatuses: ReservationStatus[] = ["CANCELLED", "NO_SHOW"];
 const liveReservation = { sourcePresent: true, status: { notIn: closedReservationStatuses } };
-const liveRoom = { isActive: true, archivedAt: null };
+const liveRoom = { isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } };
 
 function utcDay(iso: string) {
   return new Date(`${iso}T00:00:00.000Z`);
@@ -53,6 +54,7 @@ export async function dashboardHousekeepingSnapshot(hotelTenantId: string, workD
         hotelTenantId,
         isActive: true,
         archivedAt: null,
+        number: { notIn: [...PSEUDO_ROOM_NUMBERS] },
         reservationRoomStayRecords: {
           some: {
             arrivalDate: { lte: day },
@@ -67,7 +69,7 @@ export async function dashboardHousekeepingSnapshot(hotelTenantId: string, workD
         housekeepingScheduleAssignmentRecords: { where: { workDate: day }, take: 1, select: { cleaningType: true } },
       },
     }),
-    prisma.room.count({ where: { hotelTenantId, isActive: true, archivedAt: null } }),
+    prisma.room.count({ where: { hotelTenantId, ...liveRoom } }),
     occupiedRoomCount(hotelTenantId, workDate),
     occupiedRoomCount(hotelTenantId, lastWeek),
     movementRoomCount(hotelTenantId, workDate, "arrivalDate"),

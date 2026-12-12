@@ -6,6 +6,7 @@ import { getSessionUserId } from "../../../../lib/auth/session";
 import { prisma } from "../../../../lib/prisma";
 import { cleaningPlan } from "../../../../lib/housekeeping/daily-plan";
 import { loadAwayUserIds } from "../../../../lib/housekeeping/away-staff";
+import { PSEUDO_ROOM_NUMBERS } from "../../../../lib/housekeeping/pseudo-rooms";
 
 type Locale = "en" | "de" | "it";
 type AssignmentRow = { id: string; assigned_to_id: string | null; item_id: string; planned_minutes: number; completed_at: Date | null };
@@ -17,6 +18,7 @@ function hotelDate(timeZone: string) {
   return `${values.year}-${values.month}-${values.day}`;
 }
 const asDate = (value: string) => new Date(`${value}T00:00:00.000Z`);
+const excludedRoomNumbers = Prisma.join(PSEUDO_ROOM_NUMBERS.map((number) => Prisma.sql`${number}`));
 
 async function actor() {
   const id = await getSessionUserId();
@@ -42,7 +44,7 @@ export async function GET(request: Request) {
   const [eligibleUsers, rooms, extras, roomAssignments, extraAssignments, away] = await Promise.all([
     housekeepingUsers(user.hotelTenantId),
     prisma.room.findMany({
-      where: { hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null, OR: [
+      where: { hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] }, OR: [
         { reservationRoomStayRecords: { some: { arrivalDate: { lte: day }, departureDate: { gte: day }, reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } } } } },
         { housekeepingScheduleAssignmentRecords: { some: { workDate: day, carriedOver: true } } },
       ] },
@@ -52,7 +54,7 @@ export async function GET(request: Request) {
       },
     }),
     prisma.extraJob.findMany({ where: { hotelTenantId: user.hotelTenantId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
-    prisma.$queryRaw<AssignmentRow[]>`SELECT a.id,a.assigned_to_id,a.room_id AS item_id,a.planned_minutes,a.completed_at FROM housekeeping_room_assignments a JOIN rooms r ON r.id=a.room_id AND r.hotel_tenant_id=a.hotel_tenant_id WHERE a.hotel_tenant_id=${user.hotelTenantId}::uuid AND a.work_date=${date}::date AND r.is_active=true AND r.archived_at IS NULL`,
+    prisma.$queryRaw<AssignmentRow[]>`SELECT a.id,a.assigned_to_id,a.room_id AS item_id,a.planned_minutes,a.completed_at FROM housekeeping_room_assignments a JOIN rooms r ON r.id=a.room_id AND r.hotel_tenant_id=a.hotel_tenant_id WHERE a.hotel_tenant_id=${user.hotelTenantId}::uuid AND a.work_date=${date}::date AND r.is_active=true AND r.archived_at IS NULL AND r.number NOT IN (${excludedRoomNumbers})`,
     prisma.$queryRaw<AssignmentRow[]>`SELECT id,assigned_to_id,item_id,planned_minutes,completed_at FROM (SELECT id,assigned_to_id,extra_job_id AS item_id,planned_minutes,completed_at FROM housekeeping_extra_job_assignments WHERE hotel_tenant_id=${user.hotelTenantId}::uuid AND work_date=${date}::date) assignments`,
     loadAwayUserIds(prisma, user.hotelTenantId, date),
   ]);
@@ -92,7 +94,7 @@ export async function PUT(request: Request) {
   const day = asDate(date);
   try {
     if (itemType === "room") {
-      const room = await prisma.room.findFirst({ where: { id: itemId, hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null }, select: { id: true, roomOperationalStateRecords: { take: 1, select: { guestCleaningPreference: true } }, category: { select: { normalMinutes: true, expressMinutes: true, departureMinutes: true, cleaningFrequency: true, cleaningWeekdays: true } }, housekeepingScheduleAssignmentRecords: { where: { workDate: day, carriedOver: true }, take: 1, select: { reservationStayId: true, plannedMinutes: true } }, reservationRoomStayRecords: { where: { arrivalDate: { lte: day }, departureDate: { gte: day }, reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } } }, orderBy: { arrivalDate: "desc" }, select: { id: true, arrivalDate: true, departureDate: true } } } });
+      const room = await prisma.room.findFirst({ where: { id: itemId, hotelTenantId: user.hotelTenantId, isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } }, select: { id: true, roomOperationalStateRecords: { take: 1, select: { guestCleaningPreference: true } }, category: { select: { normalMinutes: true, expressMinutes: true, departureMinutes: true, cleaningFrequency: true, cleaningWeekdays: true } }, housekeepingScheduleAssignmentRecords: { where: { workDate: day, carriedOver: true }, take: 1, select: { reservationStayId: true, plannedMinutes: true } }, reservationRoomStayRecords: { where: { arrivalDate: { lte: day }, departureDate: { gte: day }, reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } } }, orderBy: { arrivalDate: "desc" }, select: { id: true, arrivalDate: true, departureDate: true } } } });
       const stay = room?.reservationRoomStayRecords.find(stay => stay.departureDate.getTime() === day.getTime()) ?? room?.reservationRoomStayRecords[0];
       const carried = room?.housekeepingScheduleAssignmentRecords[0];
       if (!room || (!stay && !carried?.reservationStayId)) return Response.json({ error: "INVALID_ASSIGNMENT_ITEM" }, { status: 400 });

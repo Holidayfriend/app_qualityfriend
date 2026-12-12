@@ -4,6 +4,7 @@ import { hotelTimeZone } from "../hotel/clock";
 import { cleaningPlan, hotelLocalDate } from "./daily-plan";
 import { loadAwayUserIds } from "./away-staff";
 import { completeHotelChatJson } from "../ai/complete";
+import { PSEUDO_ROOM_NUMBERS } from "./pseudo-rooms";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -82,7 +83,7 @@ async function collectFacts(prisma: PrismaClient, hotelTenantId: string, date: s
     prisma.reservationRoomStay.findMany({
       where: {
         hotelTenantId,
-        room: { isActive: true, archivedAt: null },
+        room: { isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } },
         reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } },
         OR: [
           { arrivalDate: { lte: day }, departureDate: { gte: day } },
@@ -108,7 +109,7 @@ async function collectFacts(prisma: PrismaClient, hotelTenantId: string, date: s
       take: 220,
     }),
     prisma.housekeepingRoomAssignment.findMany({
-      where: { hotelTenantId, workDate: day, room: { isActive: true, archivedAt: null } },
+      where: { hotelTenantId, workDate: day, room: { isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } } },
       select: { roomId: true, assignedToId: true, plannedMinutes: true, completedAt: true, reservationStayId: true, carriedOver: true, cleaningType: true, room: { select: { number: true, floor: { select: { nameEn: true, code: true } } } } },
     }),
     prisma.housekeepingExtraJobAssignment.findMany({
@@ -116,7 +117,7 @@ async function collectFacts(prisma: PrismaClient, hotelTenantId: string, date: s
       select: { extraJobId: true, assignedToId: true, plannedMinutes: true },
     }),
     prisma.roomOperationalState.findMany({
-      where: { hotelTenantId, room: { isActive: true, archivedAt: null } },
+      where: { hotelTenantId, room: { isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } } },
       select: { roomId: true, cleanliness: true, breakfastInRoom: true, doNotDisturb: true, noService: true, isExpress: true, guestCleaningPreference: true },
     }),
     loadAwayUserIds(prisma, hotelTenantId, date),

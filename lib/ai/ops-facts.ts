@@ -2,6 +2,7 @@ import type { PrismaClient, ReservationStatus } from "../../app/generated/prisma
 import { hotelTimeZone } from "../hotel/clock";
 import { hotelLocalDate } from "../housekeeping/daily-plan";
 import { housekeepingDashboardSummary, occupancyPercent } from "../housekeeping/dashboard-summary";
+import { PSEUDO_ROOM_NUMBERS } from "../housekeeping/pseudo-rooms";
 import { addDaysIso } from "../schedule/week";
 import type { OpsFacts, OpsPerson, OpsTask, OpsTaskRank } from "./ops-briefing-text";
 
@@ -52,14 +53,13 @@ export async function collectOpsFacts(prisma: PrismaClient, hotelTenantId: strin
   const day = utcDay(asOf);
   const next = utcDay(tomorrow);
   const liveReservation = { sourcePresent: true, status: { notIn: closedReservationStatuses } };
-  const liveRoom = { isActive: true, archivedAt: null };
+  const liveRoom = { isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } };
 
   const [rooms, capacity, occupied, arrivalRows, departureRows, vipRows, tasks, extraJobs] = await Promise.all([
     prisma.room.findMany({
       where: {
         hotelTenantId,
-        isActive: true,
-        archivedAt: null,
+        ...liveRoom,
         reservationRoomStayRecords: { some: { arrivalDate: { lte: day }, departureDate: { gte: day }, reservation: liveReservation } },
       },
       select: {
@@ -68,7 +68,7 @@ export async function collectOpsFacts(prisma: PrismaClient, hotelTenantId: strin
         housekeepingScheduleAssignmentRecords: { where: { workDate: day }, take: 1, select: { cleaningType: true } },
       },
     }),
-    prisma.room.count({ where: { hotelTenantId, isActive: true, archivedAt: null } }),
+    prisma.room.count({ where: { hotelTenantId, ...liveRoom } }),
     prisma.reservationRoomStay.findMany({
       where: { hotelTenantId, arrivalDate: { lte: day }, departureDate: { gt: day }, reservation: liveReservation, room: liveRoom },
       distinct: ["roomId"],

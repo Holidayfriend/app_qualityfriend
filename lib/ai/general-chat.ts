@@ -5,6 +5,7 @@ import { prisma } from "../prisma";
 import { completeHotelChat, HotelAiNotConfiguredError } from "./complete";
 import { visibleChecklistWhere } from "../checklists/service";
 import { housekeepingAccess } from "../housekeeping/access";
+import { PSEUDO_ROOM_NUMBERS } from "../housekeeping/pseudo-rooms";
 import type { ChatTurn } from "../manuals/chat";
 import { manualContextPack } from "../manuals/chat";
 import { manualsViewer } from "../manuals/access";
@@ -79,7 +80,7 @@ async function housekeepingPack(hotelTenantId: string, locale: ChatLocale) {
   const horizonDate = parseIsoDate(horizon);
   const [rooms, assignments, completions, stays] = await Promise.all([
     prisma.room.findMany({
-      where: { hotelTenantId, isActive: true, archivedAt: null },
+      where: { hotelTenantId, isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } },
       take: 120,
       orderBy: { number: "asc" },
       select: {
@@ -99,7 +100,7 @@ async function housekeepingPack(hotelTenantId: string, locale: ChatLocale) {
       },
     }),
     prisma.housekeepingRoomAssignment.findMany({
-      where: { hotelTenantId, workDate: todayDate, room: { isActive: true, archivedAt: null } },
+      where: { hotelTenantId, workDate: todayDate, room: { isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } } },
       take: 120,
       select: {
         roomId: true, cleaningType: true, plannedMinutes: true, completedAt: true,
@@ -108,7 +109,7 @@ async function housekeepingPack(hotelTenantId: string, locale: ChatLocale) {
       },
     }),
     prisma.housekeepingChecklistCompletion.findMany({
-      where: { hotelTenantId, workDate: todayDate, room: { isActive: true, archivedAt: null } },
+      where: { hotelTenantId, workDate: todayDate, room: { isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } } },
       take: 800,
       select: { roomId: true, checklistType: true },
     }),
@@ -117,7 +118,7 @@ async function housekeepingPack(hotelTenantId: string, locale: ChatLocale) {
         hotelTenantId,
         arrivalDate: { lte: horizonDate },
         departureDate: { gte: todayDate },
-        room: { isActive: true, archivedAt: null },
+        room: { isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } },
         reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } },
       },
       take: 80,

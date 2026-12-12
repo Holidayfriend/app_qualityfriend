@@ -3,6 +3,7 @@ import { hotelTimeZone } from "../../../../lib/hotel/clock";
 import { housekeepingAccess } from "../../../../lib/housekeeping/access";
 import { activeHousekeeperIds } from "../../../../lib/housekeeping/active-housekeepers";
 import { ensureExtraJobComment } from "../../../../lib/housekeeping/ensure-extra-comment";
+import { PSEUDO_ROOM_NUMBERS } from "../../../../lib/housekeeping/pseudo-rooms";
 import { prisma } from "../../../../lib/prisma";
 
 type Locale = "en" | "de" | "it";
@@ -81,7 +82,7 @@ export async function GET(request: Request) {
       },
     }),
     prisma.housekeepingRoomAssignment.findMany({
-      where: { hotelTenantId: user.hotelTenantId, workDate, cleaningType: { not: "NONE" }, room: { isActive: true, archivedAt: null } },
+      where: { hotelTenantId: user.hotelTenantId, workDate, cleaningType: { not: "NONE" }, room: { isActive: true, archivedAt: null, number: { notIn: [...PSEUDO_ROOM_NUMBERS] } } },
       orderBy: [{ room: { number: "asc" } }],
       select: {
         id: true,
