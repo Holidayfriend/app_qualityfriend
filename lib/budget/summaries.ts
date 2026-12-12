@@ -5,6 +5,7 @@ import { occupancyPercent } from "../housekeeping/dashboard-summary";
 import { isPseudoRoomNumber, PSEUDO_ROOM_NUMBERS } from "../housekeeping/pseudo-rooms";
 import { fallbackRate, loadHotelAdr, weekDates } from "../revenue/daily-recommendations";
 import { loadMarketPrices, mean, openDatesInWindow } from "../revenue/market-prices";
+import { shiftIsoYear } from "../forecast/nights";
 import { forecastMonths } from "./horizon";
 
 const bookedStatuses = new Set(["reserved", "roomfixed", "departed", "occupied"]);
@@ -17,6 +18,7 @@ export type BudgetStay = {
   accommodation: number;
   additional: number;
   spa: number;
+  reservationDate?: string | null;
 };
 
 type Bucket = { roomNights: Set<string>; nights: number; accommodation: number; revenue: number };
@@ -27,6 +29,16 @@ export function seasonMonths(todayIso: string) {
 
 export function daysInMonth(year: number, month: number) {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+// A month the hotel does not sell: nothing on the books, and nothing in that month last year either.
+export function isClosedMonth(currentAdr: number | null, revenue: number, fullLastYearRevenue: number) {
+  return currentAdr == null && revenue <= 0 && fullLastYearRevenue <= 0;
+}
+
+// Last year's figure for "vs. last year" is only what was already booked by the same date.
+export function bookedByDate(stays: BudgetStay[], bookedBy: string) {
+  return stays.filter((stay) => stay.reservationDate != null && stay.reservationDate <= bookedBy);
 }
 
 export function yearOverYear(current: number, previous: number) {
@@ -212,6 +224,7 @@ async function recommendBudgetRates(prisma: PrismaClient, hotelTenantId: string,
       const followWholeHotel = moveRatio != null ? Math.round(row.current * moveRatio) : null;
       return [row.key, sensibleCategoryRate(fromAi, row.current) ?? followWholeHotel ?? fallbackRate(row.occupancy, row.current, row.competitorAvg)] as const;
     }
+    if (row.current == null) return [row.key, null] as const;
     return [row.key, fromAi ?? fallbackRate(row.occupancy, row.current, row.competitorAvg)] as const;
   }));
 }
@@ -232,7 +245,7 @@ export async function generateHotelBudget(prisma: PrismaClient, hotelTenantId: s
     }),
     prisma.forecastReservationRoom.findMany({
       where: { hotelTenantId, arrivalDate: { lt: rangeEnd }, departureDate: { gt: rangeStart } },
-      select: { roomNumber: true, arrivalDate: true, departureDate: true, status: true, accommodationSale: true, additionalServicesSale: true, spaSale: true },
+      select: { roomNumber: true, arrivalDate: true, departureDate: true, status: true, accommodationSale: true, additionalServicesSale: true, spaSale: true, reservation: { select: { reservationDate: true } } },
     }),
     loadHotelAdr(prisma, hotelTenantId),
     loadMarketPrices(prisma, hotelTenantId, windowDates),
@@ -257,8 +270,10 @@ export async function generateHotelBudget(prisma: PrismaClient, hotelTenantId: s
     accommodation: Number(stay.accommodationSale),
     additional: Number(stay.additionalServicesSale),
     spa: Number(stay.spaSale),
+    reservationDate: stay.reservation.reservationDate ? isoDay(stay.reservation.reservationDate) : null,
   }));
   const facts = summarizeStays(bookedStays);
+  const paceFacts = summarizeStays(bookedByDate(bookedStays, shiftIsoYear(todayIso, -1)));
   const sellingDates = openDatesInWindow(windowDates, new Map([...market.days.entries()].map(([date, day]) => [date, day.own])));
   const nightsNext14Days = bookedNightsInWindow(bookedStays, sellingDates);
   const capacity = rooms.length;
@@ -266,13 +281,17 @@ export async function generateHotelBudget(prisma: PrismaClient, hotelTenantId: s
     const key = `${item.year}-${String(item.month).padStart(2, "0")}`;
     const bucket = facts.months.get(key);
     const currentAdr = bucket && bucket.nights > 0 ? money(bucket.accommodation / bucket.nights) : null;
+    const revenue = money(bucket?.revenue ?? 0) ?? 0;
+    const lastYearKey = `${item.year - 1}-${String(item.month).padStart(2, "0")}`;
+    const fullLastYear = money(facts.months.get(lastYearKey)?.revenue ?? 0) ?? 0;
     return {
       ...item,
       key,
       occupancy: Math.min(100, occupancyPercent(bucket?.roomNights.size ?? 0, capacity * daysInMonth(item.year, item.month))),
       currentAdr,
-      revenue: money(bucket?.revenue ?? 0) ?? 0,
-      lastYearRevenue: money(facts.months.get(`${item.year - 1}-${String(item.month).padStart(2, "0")}`)?.revenue ?? 0) ?? 0,
+      revenue,
+      lastYearRevenue: money(paceFacts.months.get(lastYearKey)?.revenue ?? 0) ?? 0,
+      closed: isClosedMonth(currentAdr, revenue, fullLastYear),
     };
   });
   const categories = [...new Map(rooms.flatMap((room) => room.category && room.category.isActive && room.category.archivedAt == null && !isOfferCategory([room.category.nameEn, room.category.nameDe, room.category.nameIt]) ? [[room.category.id, room.category]] : [])).values()];
@@ -328,7 +347,7 @@ export async function generateHotelBudget(prisma: PrismaClient, hotelTenantId: s
     hotelOccupancyThisMonthPercent: monthFacts.find((item) => item.month === current.month && item.year === current.year)?.occupancy ?? null,
   };
   const recommended = await recommendBudgetRates(prisma, hotelTenantId, [
-    ...monthFacts.map((item) => ({ key: item.key, kind: "month" as const, occupancy: item.occupancy, current: item.currentAdr, competitorAvg })),
+    ...monthFacts.filter((item) => !item.closed && item.currentAdr != null).map((item) => ({ key: item.key, kind: "month" as const, occupancy: item.occupancy, current: item.currentAdr, competitorAvg })),
     ...categoryFacts.map((item) => ({
       key: `category:${item.category.id}`,
       kind: "category" as const,
@@ -351,10 +370,11 @@ export async function generateHotelBudget(prisma: PrismaClient, hotelTenantId: s
     month: item.month,
     occupancyPercent: item.occupancy,
     currentAdr: item.currentAdr,
-    recommendedAdr: money(recommended.get(item.key) ?? null),
+    recommendedAdr: item.closed || item.currentAdr == null ? null : money(recommended.get(item.key) ?? null),
     forecastRevenue: item.revenue,
     lastYearRevenue: item.lastYearRevenue,
-    vsLastYearPercent: yearOverYear(item.revenue, item.lastYearRevenue),
+    vsLastYearPercent: item.closed ? null : yearOverYear(item.revenue, item.lastYearRevenue),
+    closed: item.closed,
     generatedAt,
   }));
   const categoryRows: Prisma.BudgetCategorySummaryCreateManyInput[] = categoryFacts.map((item, index) => ({
@@ -405,16 +425,23 @@ export async function listHotelBudget(prisma: PrismaClient, hotelTenantId: strin
     generatedAt,
     year: months[0]?.year ?? visibleCategories[0]?.year ?? null,
     currentMonth: visibleCategories[0]?.month ?? months[0]?.month ?? null,
-    months: months.map((row) => ({
-      year: row.year,
-      month: row.month,
-      occupancy: row.occupancyPercent,
-      current: amount(row.currentAdr),
-      recommended: amount(row.recommendedAdr),
-      revenue: amount(row.forecastRevenue) ?? 0,
-      lastYearRevenue: amount(row.lastYearRevenue) ?? 0,
-      vsLastYear: amount(row.vsLastYearPercent),
-    })),
+    months: months.map((row) => {
+      const current = amount(row.currentAdr);
+      const revenue = amount(row.forecastRevenue) ?? 0;
+      const lastYearRevenue = amount(row.lastYearRevenue) ?? 0;
+      const closed = row.closed || (current == null && revenue <= 0 && lastYearRevenue <= 0 && amount(row.recommendedAdr) != null);
+      return {
+        year: row.year,
+        month: row.month,
+        occupancy: row.occupancyPercent,
+        current,
+        recommended: closed || current == null ? null : amount(row.recommendedAdr),
+        revenue,
+        lastYearRevenue,
+        vsLastYear: closed ? null : amount(row.vsLastYearPercent),
+        closed,
+      };
+    }),
     categories: visibleCategories.map((row, index) => ({
       id: row.categoryId,
       nameEn: row.nameEn,

@@ -6,7 +6,7 @@ import { useToast } from "../ui/toast-provider";
 import { seasonOf, type SeasonKind } from "../../lib/budget/horizon";
 import { Card, DataTable, ForecastShell, Td, useForecast } from "./forecast-ui";
 
-type MonthRow = { year: number; month: number; occupancy: number; current: number | null; recommended: number | null; revenue: number; lastYearRevenue: number; vsLastYear: number | null };
+type MonthRow = { year: number; month: number; occupancy: number; current: number | null; recommended: number | null; revenue: number; lastYearRevenue: number; vsLastYear: number | null; closed?: boolean };
 type CategoryRow = { id: string; nameEn: string; nameDe: string | null; nameIt: string | null; rooms: number; occupancy: number; current: number | null; recommended: number | null; share: number };
 type BudgetData = { generatedAt: string | null; year: number | null; currentMonth: number | null; months: MonthRow[]; categories: CategoryRow[] };
 
@@ -37,10 +37,11 @@ function seasonGroups(months: MonthRow[]) {
 }
 
 function groupTotals(months: MonthRow[]) {
-  const days = months.reduce((sum, row) => sum + daysInMonth(row.year, row.month), 0);
-  const occupancy = days > 0 ? Math.round(months.reduce((sum, row) => sum + row.occupancy * daysInMonth(row.year, row.month), 0) / days) : 0;
-  const revenue = months.reduce((sum, row) => sum + row.revenue, 0);
-  const lastYear = months.reduce((sum, row) => sum + row.lastYearRevenue, 0);
+  const open = months.filter((row) => !row.closed);
+  const days = open.reduce((sum, row) => sum + daysInMonth(row.year, row.month), 0);
+  const occupancy = days > 0 ? Math.round(open.reduce((sum, row) => sum + row.occupancy * daysInMonth(row.year, row.month), 0) / days) : 0;
+  const revenue = open.reduce((sum, row) => sum + row.revenue, 0);
+  const lastYear = open.reduce((sum, row) => sum + row.lastYearRevenue, 0);
   const change = lastYear > 0 ? Math.round(((revenue - lastYear) / lastYear) * 1000) / 10 : null;
   return { occupancy, revenue, change };
 }
@@ -137,10 +138,11 @@ export function DetailsView() {
   const localeTag = locale === "de" ? "de-DE" : locale === "it" ? "it-IT" : "en-GB";
   const monthName = (year: number, month: number) => new Intl.DateTimeFormat(localeTag, { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(year, month - 1, 1)));
   const categoryName = (row: CategoryRow) => locale === "de" ? row.nameDe || row.nameEn : locale === "it" ? row.nameIt || row.nameEn : row.nameEn;
-  const seasonDays = budget.months.reduce((sum, row) => sum + daysInMonth(row.year, row.month), 0);
-  const totalOccupancy = seasonDays > 0 ? Math.round(budget.months.reduce((sum, row) => sum + row.occupancy * daysInMonth(row.year, row.month), 0) / seasonDays) : 0;
-  const totalRevenue = budget.months.reduce((sum, row) => sum + row.revenue, 0);
-  const totalLastYear = budget.months.reduce((sum, row) => sum + row.lastYearRevenue, 0);
+  const openMonths = budget.months.filter((row) => !row.closed);
+  const seasonDays = openMonths.reduce((sum, row) => sum + daysInMonth(row.year, row.month), 0);
+  const totalOccupancy = seasonDays > 0 ? Math.round(openMonths.reduce((sum, row) => sum + row.occupancy * daysInMonth(row.year, row.month), 0) / seasonDays) : 0;
+  const totalRevenue = openMonths.reduce((sum, row) => sum + row.revenue, 0);
+  const totalLastYear = openMonths.reduce((sum, row) => sum + row.lastYearRevenue, 0);
   const totalChange = totalLastYear > 0 ? Math.round(((totalRevenue - totalLastYear) / totalLastYear) * 1000) / 10 : null;
   const totalRooms = budget.categories.reduce((sum, row) => sum + row.rooms, 0);
   const categoryOccupancy = totalRooms > 0 ? Math.round(budget.categories.reduce((sum, row) => sum + row.occupancy * row.rooms, 0) / totalRooms) : 0;
@@ -176,10 +178,10 @@ export function DetailsView() {
                     return (
                       <tr key={`${month.year}-${month.month}`} className="group">
                         <Td strong>{monthName(month.year, month.month)} {month.year} {running ? <span className="font-normal">{t.running}</span> : null}</Td>
-                        <Td>{month.occupancy}%</Td>
+                        <Td>{month.closed ? t.closed : `${month.occupancy}%`}</Td>
                         <Td>{euro(month.current)}</Td>
                         <Td>{euro(month.recommended)}</Td>
-                        <Td>{money(month.revenue, locale)}</Td>
+                        <Td>{month.closed ? "–" : money(month.revenue, locale)}</Td>
                         <Td><span className={change.tone}>{change.text}</span></Td>
                       </tr>
                     );

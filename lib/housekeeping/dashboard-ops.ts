@@ -14,14 +14,15 @@ function utcDay(iso: string) {
   return new Date(`${iso}T00:00:00.000Z`);
 }
 
-async function occupiedRoomCount(hotelTenantId: string, date: string) {
+async function occupiedRoomCount(hotelTenantId: string, date: string, past: boolean) {
   const day = utcDay(date);
   const rows = await prisma.reservationRoomStay.findMany({
     where: {
       hotelTenantId,
       arrivalDate: { lte: day },
       departureDate: { gt: day },
-      reservation: liveReservation,
+      // The daily file drops guests who already left, so a past day must keep those stays.
+      reservation: past ? { status: { notIn: closedReservationStatuses } } : liveReservation,
       room: liveRoom,
     },
     distinct: ["roomId"],
@@ -70,8 +71,8 @@ export async function dashboardHousekeepingSnapshot(hotelTenantId: string, workD
       },
     }),
     prisma.room.count({ where: { hotelTenantId, ...liveRoom } }),
-    occupiedRoomCount(hotelTenantId, workDate),
-    occupiedRoomCount(hotelTenantId, lastWeek),
+    occupiedRoomCount(hotelTenantId, workDate, false),
+    occupiedRoomCount(hotelTenantId, lastWeek, true),
     movementRoomCount(hotelTenantId, workDate, "arrivalDate"),
     movementRoomCount(hotelTenantId, workDate, "departureDate"),
   ]);

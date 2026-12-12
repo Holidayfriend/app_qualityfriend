@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { forecastMonths, seasonOf } from "../lib/budget/horizon";
-import { bookedNightsInWindow, isOfferCategory, revenueShares, sensibleCategoryRate, summarizeStays, yearOverYear } from "../lib/budget/summaries";
+import { bookedByDate, bookedNightsInWindow, isClosedMonth, isOfferCategory, revenueShares, sensibleCategoryRate, summarizeStays, yearOverYear } from "../lib/budget/summaries";
 
 test("counts booked room-nights per category inside the 14-day window", () => {
   const stay = (roomNumber: string, categoryId: string | null, arrival: string, departure: string) => ({ roomNumber, categoryId, arrival, departure, accommodation: 0, additional: 0, spa: 0 });
@@ -58,6 +58,18 @@ test("a stay splits its revenue across the months it covers", () => {
   assert.equal(facts.months.get("2026-11")?.revenue, 150);
   assert.equal(facts.months.get("2026-12")?.revenue, 150);
   assert.equal(facts.categories.get("2026-11|category-1")?.roomNights.size, 1);
+});
+
+test("a month with no sales this year or last year is closed, and pace ignores later bookings", () => {
+  assert.equal(isClosedMonth(null, 0, 0), true);
+  assert.equal(isClosedMonth(null, 0, 1200), false);
+  const stays = [
+    { roomNumber: "1", categoryId: null, arrival: "2026-06-01", departure: "2026-06-03", accommodation: 200, additional: 0, spa: 0, reservationDate: "2025-12-01" },
+    { roomNumber: "2", categoryId: null, arrival: "2026-06-10", departure: "2026-06-12", accommodation: 200, additional: 0, spa: 0, reservationDate: "2026-03-01" },
+  ];
+  const pace = summarizeStays(bookedByDate(stays, "2025-12-12"));
+  assert.equal(pace.months.get("2026-06")?.revenue, 200);
+  assert.equal(summarizeStays(stays).months.get("2026-06")?.revenue, 400);
 });
 
 test("year over year and revenue shares use the saved totals", () => {
