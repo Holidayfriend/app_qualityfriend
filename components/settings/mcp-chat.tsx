@@ -40,6 +40,16 @@ export function McpNewChat({ promptId = "" }: { promptId?: string }) {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [pendingFiles, setPendingFiles] = useState<Array<{ id: string; file: File; url: string }>>([]);
+  const [dragging, setDragging] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [openGroup, setOpenGroup] = useState("");
+  const [selectedTool, setSelectedTool] = useState<ToolSelection | null>(null);
+  const [selectedKnowledge, setSelectedKnowledge] = useState<ChatVectorStore | null>(null);
+  const [editingTool, setEditingTool] = useState<{ group: ChatToolGroup; tool: ChatTool } | null>(null);
+  const [toolArgs, setToolArgs] = useState<Record<string, string>>({});
+  const fileRef = useRef<HTMLInputElement>(null);
+  const pendingFilesRef = useRef<Array<{ id: string; file: File; url: string }>>([]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -61,31 +71,127 @@ export function McpNewChat({ promptId = "" }: { promptId?: string }) {
     return () => controller.abort();
   }, [promptId]);
 
-  async function startChat(content: string) {
+  useEffect(() => { pendingFilesRef.current = pendingFiles; }, [pendingFiles]);
+  useEffect(() => () => { pendingFilesRef.current.forEach((item) => URL.revokeObjectURL(item.url)); }, []);
+
+  function pickFiles(list: FileList | File[] | null) {
+    const selected = Array.from(list ?? []).map(namedFile).filter(acceptableFile);
+    if (fileRef.current) fileRef.current.value = "";
+    if (!selected.length) return;
+    if (pendingFiles.length + selected.length > 5) {
+      toast({ message: text.maxFiveFiles, tone: "error" });
+      return;
+    }
+    setPendingFiles((current) => [...current, ...selected.map((file) => ({ id: `${file.name}-${file.size}-${file.lastModified}-${crypto.randomUUID()}`, file, url: URL.createObjectURL(file) }))]);
+    setToolsOpen(false);
+  }
+
+  function pasteFiles(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = transferFiles(event.clipboardData);
+    if (!files.length) return;
+    event.preventDefault();
+    pickFiles(files);
+  }
+
+  function dropFiles(event: DragEvent<HTMLElement>) {
+    event.preventDefault();
+    setDragging(false);
+    pickFiles(transferFiles(event.dataTransfer));
+  }
+
+  function removePendingFile(id: string) {
+    setPendingFiles((current) => current.flatMap((item) => {
+      if (item.id !== id) return [item];
+      URL.revokeObjectURL(item.url);
+      return [];
+    }));
+  }
+
+  function openTool(group: ChatToolGroup, tool: ChatTool) {
+    const properties = schemaProperties(tool);
+    setToolArgs(Object.fromEntries(Object.entries(properties).map(([key, value]) => [key, defaultSchemaValue(value)])));
+    setEditingTool({ group, tool });
+    setToolsOpen(false);
+  }
+
+  async function createConversation(title: string) {
+    const create = await fetch("/api/settings/mcp-portal/chat/conversations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: title.slice(0, 200), promptId: activePromptId }),
+    });
+    const created = await create.json().catch(() => ({}));
+    if (!create.ok || !created.id) throw new Error(created.message || text.conversationCreateFailed);
+    return created.id as string;
+  }
+
+  async function startChat(content: string, includeFiles = false) {
     const clean = content.trim();
-    if (!clean || !data || sending) return;
+    const files = includeFiles ? pendingFiles : [];
+    if ((!clean && !files.length) || !data || sending) return;
     setSending(true);
     try {
-      const title = clean.split(/\s+/).slice(0, 3).join(" ") || text.myFirstChat;
-      const create = await fetch("/api/settings/mcp-portal/chat/conversations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, promptId: activePromptId }),
-      });
-      const created = await create.json().catch(() => ({}));
-      if (!create.ok || !created.id) throw new Error(created.message || text.conversationCreateFailed);
-      const provider = data.preferences.defaultProvider || "openai";
-      const model = data.preferences.models[provider] || modelCatalog[provider]?.[0]?.value || "gpt-4o-mini";
-      const send = await fetch(`/api/settings/mcp-portal/chat/conversations/${encodeURIComponent(created.id)}/messages`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: clean, provider, model }),
-      });
-      const sent = await send.json().catch(() => ({}));
-      if (!send.ok) throw new Error(sent.message || text.messageSendFailed);
-      router.push(`/settings/mcp-portal/chat-history/${encodeURIComponent(created.id)}`);
+      const title = clean.split(/\s+/).slice(0, 3).join(" ") || files[0]?.file.name || text.myFirstChat;
+      const conversationId = await createConversation(title);
+      if (files.length) {
+        const form = new FormData();
+        files.forEach((item) => form.append("files", item.file));
+        const uploaded = await fetch(`/api/settings/mcp-portal/chat/conversations/${encodeURIComponent(conversationId)}/files`, { method: "POST", body: form });
+        const uploadResult = await uploaded.json().catch(() => ({}));
+        if (!uploaded.ok) throw new Error(uploadResult.message || text.fileUploadFailed);
+        files.forEach((item) => URL.revokeObjectURL(item.url));
+        setPendingFiles([]);
+      }
+      if (clean) {
+        const provider = data.preferences.defaultProvider || "openai";
+        const model = data.preferences.models[provider] || modelCatalog[provider]?.[0]?.value || "gpt-4o-mini";
+        const body: Record<string, unknown> = { content: clean, provider, model };
+        if (selectedTool) body.tool = { serverId: selectedTool.serverId, name: selectedTool.name, args: selectedTool.args };
+        else if (selectedKnowledge) body.knowledge = { vectorStoreId: selectedKnowledge.id };
+        const send = await fetch(`/api/settings/mcp-portal/chat/conversations/${encodeURIComponent(conversationId)}/messages`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const sent = await send.json().catch(() => ({}));
+        if (!send.ok) throw new Error(sent.message || text.messageSendFailed);
+      }
+      router.push(`/settings/mcp-portal/chat-history/${encodeURIComponent(conversationId)}`);
     } catch (reason) {
       toast({ message: reason instanceof Error ? reason.message : text.messageSendFailed, tone: "error" });
+      setSending(false);
+    }
+  }
+
+  async function handleTool(mode: "select" | "execute") {
+    if (!editingTool || !data) return;
+    const required = Array.isArray(editingTool.tool.inputSchema.required)
+      ? editingTool.tool.inputSchema.required.filter((item): item is string => typeof item === "string")
+      : [];
+    if (required.some((key) => !toolArgs[key]?.trim())) {
+      toast({ message: text.toolRequiredFields, tone: "error" });
+      return;
+    }
+    const selected = { category: editingTool.group.category, serverId: editingTool.group.serverId, name: editingTool.tool.name, title: editingTool.tool.title, args: typedToolArgs(editingTool.tool, toolArgs) };
+    setEditingTool(null);
+    if (mode === "select") {
+      setSelectedTool(selected);
+      setSelectedKnowledge(null);
+      return;
+    }
+    setSending(true);
+    try {
+      const conversationId = await createConversation(text.myFirstChat);
+      const response = await fetch(`/api/settings/mcp-portal/chat/conversations/${encodeURIComponent(conversationId)}/execute-tool`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ serverId: selected.serverId, tool: selected.name, arguments: selected.args }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || text.toolExecutionFailed);
+      router.push(`/settings/mcp-portal/chat-history/${encodeURIComponent(conversationId)}`);
+    } catch (reason) {
+      toast({ message: reason instanceof Error ? reason.message : text.toolExecutionFailed, tone: "error" });
       setSending(false);
     }
   }
@@ -94,7 +200,7 @@ export function McpNewChat({ promptId = "" }: { promptId?: string }) {
   if (error || !data) return <ChatError message={text.chatLoadFailed} retryLabel={text.retry} retry={() => location.reload()} />;
 
   return (
-    <section className="pb-28">
+    <section className={`${pendingFiles.length ? "pb-72" : "pb-36"} ${dragging ? "ring-2 ring-[var(--qf-accent)] ring-inset" : ""}`} onDragEnter={(event) => { event.preventDefault(); setDragging(true); }} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (event.currentTarget.contains(event.relatedTarget as Node)) return; setDragging(false); }} onDrop={dropFiles}>
       <div className="mx-auto max-w-5xl text-center">
         <Image src="/logo-icon.png" alt="" width={70} height={70} className="mx-auto" />
         <h1 className="mt-5 text-2xl font-bold sm:text-3xl">{text.howCanWeAssist}</h1>
@@ -113,12 +219,24 @@ export function McpNewChat({ promptId = "" }: { promptId?: string }) {
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--qf-border)] bg-white/95 p-3 backdrop-blur sm:left-[272px]">
         <div className="mx-auto max-w-6xl">
           <div className="mb-2 flex gap-2 overflow-x-auto">
-            {data.suggestions.map((suggestion) => <button key={suggestion.key} type="button" disabled={sending} onClick={() => void startChat(`${suggestion.icon} ${suggestion.label}`)} className="shrink-0 cursor-pointer rounded-full border border-[var(--qf-border)] bg-white px-3 py-1.5 text-xs hover:border-[var(--qf-accent)]">{suggestion.icon} {suggestion.label}</button>)}
+            {data.suggestions.map((suggestion) => <button key={suggestion.key} type="button" disabled={sending} onClick={() => void startChat(`${suggestion.icon} ${suggestion.label}`, true)} className="shrink-0 cursor-pointer rounded-full border border-[var(--qf-border)] bg-white px-3 py-1.5 text-xs hover:border-[var(--qf-accent)]">{suggestion.icon} {suggestion.label}</button>)}
           </div>
-          <Composer value={message} setValue={(value) => { setMessage(value); if (value !== promptMessage) setActivePromptId(""); }} disabled={sending} placeholder={text.messageToAi} onSend={() => void startChat(message)} />
+          {selectedTool || selectedKnowledge ? <div className="mb-2 flex flex-wrap gap-2">{selectedTool ? <Tag label={`${selectedTool.category}: ${selectedTool.title}`} clear={() => setSelectedTool(null)} /> : null}{selectedKnowledge ? <Tag label={`${text.knowledgeBase}: ${selectedKnowledge.name}`} clear={() => setSelectedKnowledge(null)} /> : null}</div> : null}
+          <div className="flex items-end gap-2">
+            <div className="relative">
+              <button type="button" onClick={() => setToolsOpen((open) => !open)} className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-[var(--qf-accent)] text-white" aria-label={text.tools}>🛠</button>
+              {toolsOpen ? <ToolsMenu groups={data.toolGroups} stores={data.vectorStores} text={text} openGroup={openGroup} setOpenGroup={setOpenGroup} selectTool={openTool} selectStore={(store) => { setSelectedKnowledge(store); setSelectedTool(null); setToolsOpen(false); }} upload={() => fileRef.current?.click()} /> : null}
+            </div>
+            <input ref={fileRef} type="file" multiple hidden accept=".pdf,.docx,.txt,.csv,.xlsx,.pptx,.md,.zip,.png,.jpg,.jpeg,.webp" onChange={(event) => pickFiles(event.target.files)} />
+            <div className="min-w-0 flex-1">
+              {pendingFiles.length ? <div className="mb-2 flex gap-2 overflow-x-auto">{pendingFiles.map((item) => <PendingFile key={item.id} item={item} removeLabel={text.removeFile} onRemove={() => removePendingFile(item.id)} />)}</div> : null}
+              <Composer value={message} setValue={(value) => { setMessage(value); if (value !== promptMessage) setActivePromptId(""); }} disabled={sending} placeholder={text.messageToAi} onSend={() => void startChat(message, true)} onPaste={pasteFiles} canSend={Boolean(message.trim() || pendingFiles.length)} />
+            </div>
+          </div>
         </div>
       </div>
       {sending ? <BrandLoader label={text.creatingConversation} overlay /> : null}
+      {editingTool ? <ToolDialog selection={editingTool} values={toolArgs} setValues={setToolArgs} text={text} close={() => setEditingTool(null)} select={() => void handleTool("select")} execute={() => void handleTool("execute")} /> : null}
     </section>
   );
 }

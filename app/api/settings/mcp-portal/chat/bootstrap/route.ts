@@ -4,6 +4,7 @@ import {
   getMcpConversations,
   getMcpMostUsedPrompts,
   getMcpPrompt,
+  getMcpPrompts,
   getMcpServerTools,
   getMcpServers,
   getMcpSuggestions,
@@ -22,12 +23,28 @@ import {
   serverCategory,
   type ChatToolGroup,
 } from "@/lib/mcp/chat-data";
-import { normalizePrompt, object, rows } from "@/lib/mcp/prompt-data";
+import { normalizePrompt, normalizePrompts, object, rows } from "@/lib/mcp/prompt-data";
 import { getMcpPortalContext } from "@/lib/mcp/portal-context";
 
 export const runtime = "nodejs";
 
 function text(value: unknown) { return typeof value === "string" ? value : ""; }
+
+async function dashboardPrompts(token: string, profile: Record<string, unknown>, mostUsedPayload: unknown) {
+  const mostUsed = normalizeMostUsedPrompts(mostUsedPayload).slice(0, 4);
+  if (mostUsed.length) return mostUsed;
+  const role = text(profile.role);
+  const userId = text(profile.id);
+  const departmentId = text(profile.departmentId);
+  if (!userId) return [];
+  const primaryPath = role === "author" ? "/prompts" : `/prompts/by-user/${encodeURIComponent(userId)}`;
+  const [primaryPayload, departmentPayload] = await Promise.all([
+    getMcpPrompts(token, primaryPath).catch(() => []),
+    departmentId ? getMcpPrompts(token, `/prompts/by-department/${encodeURIComponent(departmentId)}`).catch(() => []) : Promise.resolve([]),
+  ]);
+  const prompts = [...normalizePrompts(primaryPayload), ...normalizePrompts(departmentPayload)];
+  return [...new Map(prompts.map((prompt) => [prompt.id, prompt])).values()].slice(0, 4);
+}
 
 export async function GET(request: Request) {
   try {
@@ -60,6 +77,7 @@ export async function GET(request: Request) {
         .catch((): ChatToolGroup => ({ category, serverId, tools: [] }))];
     }));
     const preferencesRoot = object(preferencesPayload);
+    const mostUsedPrompts = await dashboardPrompts(context.token, profile, promptsPayload);
     const selectedPrompt = normalizePrompt(promptPayload);
     const referencePrompts = selectedPrompt
       ? (await Promise.all(selectedPrompt.referencedPromptIds.filter((id) => id !== selectedPrompt.id).slice(0, 20).map(async (id) => {
@@ -70,7 +88,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       suggestions: normalizeSuggestions(suggestionsPayload),
-      mostUsedPrompts: normalizeMostUsedPrompts(promptsPayload),
+      mostUsedPrompts,
       conversations: normalizeConversations(conversationsPayload).filter((conversation) => !conversation.archived),
       preferences: providerPreferences(preferencesRoot.userPrefs ?? preferencesRoot),
       toolGroups: groups,
