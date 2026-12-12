@@ -49,8 +49,9 @@ export async function GET(request: Request) {
         { housekeepingScheduleAssignmentRecords: { some: { workDate: day, carriedOver: true } } },
       ] },
       orderBy: { number: "asc" }, select: { id: true, number: true, category: { select: { normalMinutes: true } }, floor: { select: { id: true, code: true, nameEn: true, nameDe: true, nameIt: true, sortOrder: true } },
+        roomOperationalStateRecords: { take: 1, select: { cleanliness: true } },
         housekeepingScheduleAssignmentRecords: { where: { workDate: day }, take: 1, select: { carriedOver: true, plannedMinutes: true, cleaningType: true } },
-        reservationRoomStayRecords: { where: { arrivalDate: day, departureDate: { gte: day }, reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } } }, take: 1, select: { id: true } },
+        reservationRoomStayRecords: { where: { arrivalDate: { lte: day }, departureDate: { gte: day }, reservation: { sourcePresent: true, status: { notIn: ["CANCELLED", "NO_SHOW"] } } }, select: { id: true, arrivalDate: true }, take: 2 },
       },
     }),
     prisma.extraJob.findMany({ where: { hotelTenantId: user.hotelTenantId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
@@ -71,9 +72,15 @@ export async function GET(request: Request) {
   });
   return Response.json({ date, timeZone, employees: employeeWorkload,
     floors: [...new Map(rooms.filter((room) => room.floor).map((room) => [room.floor!.id, room.floor!])).values()].sort((a, b) => a.sortOrder - b.sortOrder).map((floor) => ({ id: floor.id, code: floor.code, name: (activeLocale === "de" ? floor.nameDe || floor.nameEn : activeLocale === "it" ? floor.nameIt || floor.nameEn : floor.nameEn) || floor.code,
-      rooms: rooms.filter((room) => room.floor?.id === floor.id).map((room) => {
+      rooms: rooms.filter((room) => room.floor?.id === floor.id).flatMap((room) => {
         const todayAssignment = room.housekeepingScheduleAssignmentRecords[0];
-        return { id: room.id, number: room.number, plannedMinutes: todayAssignment?.plannedMinutes ?? room.category?.normalMinutes ?? 0, carriedOver: Boolean(todayAssignment?.carriedOver), arrival: room.reservationRoomStayRecords.length > 0, assignedToId: visibleRoomAssignments.find((assignment) => assignment.item_id === room.id)?.assigned_to_id ?? null };
+        const cleanliness = room.roomOperationalStateRecords[0]?.cleanliness;
+        const inHouse = room.reservationRoomStayRecords.some((stay) => stay.arrivalDate.getTime() < day.getTime());
+        const carriedOver = Boolean(todayAssignment?.carriedOver) && cleanliness !== "CLEAN" && cleanliness !== "INSPECTED" && !inHouse;
+        const hasStay = room.reservationRoomStayRecords.some((stay) => stay.arrivalDate.getTime() <= day.getTime());
+        if (!hasStay && !carriedOver) return [];
+        const arrival = room.reservationRoomStayRecords.some((stay) => stay.arrivalDate.getTime() === day.getTime());
+        return [{ id: room.id, number: room.number, plannedMinutes: todayAssignment?.plannedMinutes ?? room.category?.normalMinutes ?? 0, carriedOver, arrival, assignedToId: visibleRoomAssignments.find((assignment) => assignment.item_id === room.id)?.assigned_to_id ?? null }];
       }).sort((a, b) => (a.carriedOver && a.arrival ? 0 : 1) - (b.carriedOver && b.arrival ? 0 : 1) || a.number.localeCompare(b.number, undefined, { numeric: true })) })),
     extras: extras.map((extra) => ({ id: extra.id, description: extraJobDescription(extra, activeLocale), minutes: extra.minutes, assignedToIds: visibleExtraAssignments.filter((assignment) => assignment.item_id === extra.id).map((assignment) => assignment.assigned_to_id) })),
   }, { headers: { "Cache-Control": "no-store" } });

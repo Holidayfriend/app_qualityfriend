@@ -142,7 +142,8 @@ async function collectFacts(prisma: PrismaClient, hotelTenantId: string, date: s
     }, date);
     const state = stateByRoom.get(stay.roomId);
     const assignment = assignmentByRoom.get(stay.roomId);
-    const carriedOver = Boolean(assignment?.carriedOver);
+    const inHouse = arrival < date && departure >= date;
+    const carriedOver = Boolean(assignment?.carriedOver) && state?.cleanliness !== "CLEAN" && state?.cleanliness !== "INSPECTED" && !inHouse;
     const guests = stay.reservationGuestRecords;
     return {
       stayId: carriedOver && assignment?.reservationStayId ? assignment.reservationStayId : stay.id,
@@ -170,7 +171,8 @@ async function collectFacts(prisma: PrismaClient, hotelTenantId: string, date: s
   }).filter((room) => room.cleaningType !== "NONE");
   const seenRooms = new Set(rooms.map((room) => room.roomId));
   for (const assignment of assignments) {
-    if (!assignment.carriedOver || !assignment.reservationStayId || seenRooms.has(assignment.roomId)) continue;
+    const stateClean = stateByRoom.get(assignment.roomId)?.cleanliness;
+    if (!assignment.carriedOver || stateClean === "CLEAN" || stateClean === "INSPECTED" || !assignment.reservationStayId || seenRooms.has(assignment.roomId)) continue;
     const state = stateByRoom.get(assignment.roomId);
     seenRooms.add(assignment.roomId);
     rooms.push({

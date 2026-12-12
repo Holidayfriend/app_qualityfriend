@@ -198,6 +198,9 @@ export async function GET(request: Request) {
         const expected = expectedFlagsForStay(room, departureStay ?? primaryStay, date);
         const liveStatus = state?.noService ? "noCleaningDesired" as const : ({ UNKNOWN: "unassigned", DIRTY: "dirty", CLEANING: "cleaning", CLEAN: "clean", INSPECTED: "inspected" } as const)[state?.cleanliness ?? "UNKNOWN"];
         const status = isToday ? liveStatus : assignment?.completedAt ? "clean" as const : assignment?.carriedOver || !(expected.noService || expected.type === "NONE") ? "dirty" as const : "noCleaningDesired" as const;
+        const inHouse = stays.some((stay) => stay.arrivalDate.getTime() < day.getTime() && stay.departureDate.getTime() >= day.getTime());
+        const carriedOver = Boolean(assignment?.carriedOver) && status !== "clean" && status !== "inspected" && !inHouse;
+        if (stays.length === 0 && !carriedOver) return null;
         const isExpress = isToday ? Boolean(state?.isExpress) || assignment?.cleaningType === "EXPRESS" : expected.isExpress;
         const isUrgent = isToday ? Boolean(state?.isUrgent) : false;
         return { id: room.id, number: room.number, status, isExpress, isUrgent,
@@ -215,9 +218,9 @@ export async function GET(request: Request) {
           hasReservationNote: Boolean(primaryStay?.serviceRemarks?.trim()),
           arrivalGuestNames: arrivalStay?.reservationGuestRecords.map((guest) => guest.name) ?? [],
           departureGuestNames: departureStay?.reservationGuestRecords.map((guest) => guest.name) ?? [],
-          carriedOver: Boolean(assignment?.carriedOver),
+          carriedOver,
         };
-      }).sort((a, b) => (a.carriedOver && a.arrival ? 0 : 1) - (b.carriedOver && b.arrival ? 0 : 1) || a.number.localeCompare(b.number, undefined, { numeric: true })),
+      }).filter((room): room is NonNullable<typeof room> => room !== null).sort((a, b) => (a.carriedOver && a.arrival ? 0 : 1) - (b.carriedOver && b.arrival ? 0 : 1) || a.number.localeCompare(b.number, undefined, { numeric: true })),
     })) }, { headers: { "Cache-Control": "no-store" } });
   }
   if (new URL(request.url).searchParams.get("form") === "1") {
